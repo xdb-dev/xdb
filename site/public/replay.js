@@ -58,13 +58,21 @@
       .join("\n\n");
   }
 
+  // The replay follows its own output only while the reader is at the end,
+  // so a reader who scrolls back stays there.
+  const atEnd = () => screen.scrollHeight - screen.scrollTop - screen.clientHeight < 40;
+  function follow(wasAtEnd) {
+    if (wasAtEnd) screen.scrollTop = screen.scrollHeight;
+  }
+
   function add(cls, text) {
+    const end = atEnd();
     const span = document.createElement("span");
     if (cls) span.className = cls;
     span.textContent = text;
     screen.appendChild(span);
     screen.appendChild(cursor);
-    screen.scrollTop = screen.scrollHeight;
+    follow(end);
     return span;
   }
 
@@ -96,9 +104,12 @@
 
   function setState(state) {
     stage.dataset.state = state;
-    overlay.hidden = state === "playing";
-    toggle.hidden = state === "poster" || state === "done";
-    toggle.textContent = state === "paused" ? "Play" : "Pause";
+    const hadFocus = document.activeElement === overlay;
+    // A finished replay has no overlay, so the reader can read the result.
+    overlay.hidden = state === "playing" || state === "done";
+    toggle.hidden = state === "poster";
+    toggle.textContent = { playing: "Pause", paused: "Play", done: "Play again" }[state] ?? "";
+    if (hadFocus && overlay.hidden) toggle.focus();
   }
 
   function poster() {
@@ -117,9 +128,6 @@
   }
 
   function finish() {
-    title.textContent = episodes[index].title;
-    meta.textContent = "Play again";
-    overlay.setAttribute("aria-label", `Play again: ${episodes[index].title}`);
     bar.style.width = "100%";
     setState("done");
   }
@@ -139,6 +147,7 @@
     }
 
     screen.textContent = "";
+    screen.scrollTop = 0;
     bar.style.width = "0%";
 
     for (const step of episode.steps) {
@@ -151,8 +160,9 @@
       const cmd = add("", "");
       const ms = typeMs(step.cmd);
       for (const ch of step.cmd) {
+        const end = atEnd();
         cmd.textContent += ch;
-        screen.scrollTop = screen.scrollHeight;
+        follow(end);
         if (!(await tick(id, ms))) return;
       }
       cmd.textContent += "\n";
@@ -194,15 +204,33 @@
   toggle.addEventListener("click", () => {
     if (stage.dataset.state === "playing") pause();
     else if (stage.dataset.state === "paused") resume();
+    else play();
   });
 
   function select(i) {
     index = i;
     chapters.querySelectorAll("button").forEach((b, n) => {
       b.setAttribute("aria-selected", String(n === i));
+      b.tabIndex = n === i ? 0 : -1;
+      if (n === i) stage.setAttribute("aria-labelledby", b.id);
     });
     poster();
   }
+
+  // The arrow, Home, and End keys move between the tabs.
+  chapters.addEventListener("keydown", (event) => {
+    const last = episodes.length - 1;
+    const next = {
+      ArrowRight: index === last ? 0 : index + 1,
+      ArrowLeft: index === 0 ? last : index - 1,
+      Home: 0,
+      End: last,
+    }[event.key];
+    if (next === undefined) return;
+    event.preventDefault();
+    select(next);
+    chapters.children[next].focus();
+  });
 
   fetch("demo.json")
     .then((res) => res.json())
@@ -212,6 +240,8 @@
         const button = document.createElement("button");
         button.type = "button";
         button.setAttribute("role", "tab");
+        button.setAttribute("aria-controls", stage.id);
+        button.id = `replay-tab-${i}`;
         button.textContent = episode.label;
         button.addEventListener("click", () => select(i));
         chapters.appendChild(button);
@@ -220,6 +250,10 @@
     })
     .catch(() => {
       overlay.hidden = true;
-      screen.textContent = "The replay did not load. The get-started guide shows the same commands.";
+      const link = document.createElement("a");
+      link.href = "docs/start/";
+      link.textContent = "get-started guide";
+      screen.removeAttribute("aria-hidden");
+      screen.replaceChildren("The replay did not load. The ", link, " shows the same commands.");
     });
 })();

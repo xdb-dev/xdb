@@ -18,7 +18,7 @@ export const tuple: { parts: Parts; groups: ComponentProps<typeof Anatomy>["grou
     { text: "#", hue: "muted" },
     { text: "title", hue: "attr", label: "attr", sub: "dot.nested allowed", row: 1 },
     { text: " = ", hue: "muted" },
-    { text: '"Hello"', hue: "val", label: "value", sub: "typed: string, int, time, json", over: "immutable once written" },
+    { text: '"Hello"', hue: "val", label: "value", sub: "typed: string, int, time, json, and more", over: "a tuple cannot change" },
   ],
 };
 

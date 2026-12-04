@@ -217,6 +217,9 @@ const columns = [
       grid-template-rows: none !important;
       grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
     }
+    .fl-col:not(.to) {
+      grid-template-columns: 1fr;
+    }
     .fl-edge {
       display: none;
     }

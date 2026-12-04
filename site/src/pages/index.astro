@@ -83,7 +83,8 @@ const backends: FlowProps["to"] = [
 <link rel="stylesheet" href="site.css">
 </head>
 <body>
-
+<a class="skip" href="#main">Skip to content</a>
+<p class="sr-only" role="status" id="copy-status"></p>
 
 <header class="top">
   <nav class="wrap" aria-label="Main">
@@ -92,13 +93,14 @@ const backends: FlowProps["to"] = [
       <li class="sec"><a href="#demo">Example</a></li>
       <li class="sec"><a href="#how">How it works</a></li>
       <li class="sec"><a href="#agents">Agents</a></li>
-      <li class="sec"><a href="#start">Get started</a></li>
+      <li><a href="#start">Get started</a></li>
       <li><a href="docs/">Docs</a></li>
       <li><a href="https://github.com/xdb-dev/xdb">GitHub</a></li>
     </ul>
   </nav>
 </header>
 
+<main id="main">
 <!-- Overview -->
 <section class="hero">
   <div class="wrap hero-grid">
@@ -110,7 +112,7 @@ const backends: FlowProps["to"] = [
         <a class="btn" href="#start">Get started</a>
         <a class="btn ghost" href="https://github.com/xdb-dev/xdb">View GitHub</a>
       </div>
-      <div class="cmd"><span class="pr">$</span><code>go install github.com/xdb-dev/xdb/cmd/xdb@latest</code><button type="button" class="copy" data-copy hidden>Copy</button></div>
+      <div class="cmd"><span class="pr">$</span><code>go install github.com/xdb-dev/xdb/cmd/xdb@latest</code><button type="button" class="copy" data-copy aria-label="Copy the install command" hidden>Copy</button></div>
     </div>
     <div class="stack">
       <div class="win">
@@ -157,7 +159,7 @@ err := st.PutTuples(ctx, t)</pre>
         <span class="chapters" role="tablist" aria-label="Sessions"></span>
         <span class="ctl"><button type="button" data-toggle hidden>Pause</button><span class="rec">recorded by <code>make site-demo</code></span></span>
       </div>
-      <div class="stage" data-state="poster">
+      <div class="stage" id="replay-panel" role="tabpanel" data-state="poster">
         <pre class="screen" aria-hidden="true"></pre>
         <button type="button" class="overlay" aria-label="Play">
           <span class="play" aria-hidden="true"></span>
@@ -167,7 +169,7 @@ err := st.PutTuples(ctx, t)</pre>
       </div>
       <div class="progress" aria-hidden="true"><span></span></div>
       <pre class="transcript sr-only"></pre>
-      <noscript><p class="muted small noscript">The replay needs JavaScript. The <a href="docs/start/">get-started guide</a> shows the same commands.</p></noscript>
+      <noscript><style>#replay .stage, #replay .progress { display: none; }</style><p class="muted small noscript">The replay needs JavaScript. The <a href="docs/start/">get-started guide</a> shows the same commands.</p></noscript>
     </div>
   </div>
 </section>
@@ -230,15 +232,15 @@ err := st.PutTuples(ctx, t)</pre>
       <h2>Create your first record.</h2>
     </div>
     <div class="steps list">
-      <div class="step"><i>1</i><div><b>Install</b><p>Install the Go binary, which includes the CLI and daemon.</p></div>
-<div class="copyable"><pre>go install github.com/xdb-dev/xdb/cmd/xdb@latest</pre><button type="button" class="copy" data-copy hidden>Copy</button></div></div>
+      <div class="step"><i>1</i><div><b>Install</b><p>Install the Go binary, which includes the CLI and daemon. You need Go 1.26 or later, with <code>$GOPATH/bin</code> on your <code>PATH</code>.</p></div>
+<div class="copyable"><pre>go install github.com/xdb-dev/xdb/cmd/xdb@latest</pre><button type="button" class="copy" data-copy aria-label="Copy the install step" hidden>Copy</button></div></div>
       <div class="step"><i>2</i><div><b>Init</b><p>Create the config and start the daemon with SQLite. Select another backend in the config if needed.</p></div>
-<div class="copyable"><pre>xdb init</pre><button type="button" class="copy" data-copy hidden>Copy</button></div></div>
+<div class="copyable"><pre>xdb init</pre><button type="button" class="copy" data-copy aria-label="Copy the init command" hidden>Copy</button></div></div>
       <div class="step"><i>3</i><div><b>Write</b><p>Define a schema and write a record. Use <code>xdb describe</code> to look up other operations.</p></div>
 <div class="copyable"><pre>xdb schemas create xdb://com.example/posts \
-  --json '{"{"}"fields":{"{"}"title":{"{"}"type":"string"{"}"}{"}"}{"}"}'
+  --json '{"{"}"fields":{"{"}"title":{"{"}"type":"string"{"}"},"views":{"{"}"type":"integer"{"}"}{"}"}{"}"}'
 xdb records create xdb://com.example/posts/p-1 \
-  --json '{"{"}"title":"Hello"{"}"}'</pre><button type="button" class="copy" data-copy hidden>Copy</button></div></div>
+  --json '{"{"}"title":"Hello","views":42{"}"}'</pre><button type="button" class="copy" data-copy aria-label="Copy the schema and record commands" hidden>Copy</button></div></div>
     </div>
     <p class="muted small note">Next: the <a href="docs/start/">get-started guide</a> covers reads and version checks, and <code>xdb context</code> prints the agent guide.</p>
   </div>
@@ -261,6 +263,8 @@ xdb records create xdb://com.example/posts/p-1 \
     </div>
   </div>
 </section>
+
+</main>
 
 <footer>
   <div class="wrap">
@@ -288,6 +292,7 @@ xdb records create xdb://com.example/posts/p-1 \
         getSelection().selectAllChildren(code);
         btn.textContent = "Selected";
       }
+      document.getElementById("copy-status").textContent = btn.textContent;
       setTimeout(() => (btn.textContent = "Copy"), 1600);
     });
   }

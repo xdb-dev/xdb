@@ -27,7 +27,7 @@ The landing page is `src/pages/index.astro`. Its styles and scripts are in `publ
   | `#guides` | A card for each guide | all |
 
   Put feature documentation in the guides, not on the landing page. The figures are the components of the docs. See [Figures](#figures).
-- The nav stays at the top of the window. If the window is narrower than 760px, the nav shows only Docs and GitHub.
+- The nav stays at the top of the window. If the window is narrower than 760px, the nav shows only Get started, Docs, and GitHub.
 - A `<button data-copy hidden>` next to a `code` or `pre` element copies its text. The script at the end of `index.astro` shows the buttons, so a page that runs no script has no copy buttons.
 - `public/tokens.css`: the colours, the fonts, and `--marker`, the shape of a marker stroke. The docs load the same file.
 - `public/site.css`: styles. Cream background, one blue accent, dashed section rules. The `.underlined` rule draws a marker stroke in the accent colour under "Storage is a detail." The `Anatomy` figure draws the same stroke in the hue of each part.

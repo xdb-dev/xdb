@@ -9,3 +9,5 @@ node_modules/
 internal/evals/results/
 internal/evals/evals
 .envrc
+PRODUCT.md
+.impeccable/

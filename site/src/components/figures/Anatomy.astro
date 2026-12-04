@@ -6,7 +6,8 @@
 //
 // In a wide frame, each callout hangs under its part, on one of two rows
 // so that two neighbors do not touch. In a narrow frame, the line wraps,
-// and the callouts become a legend under it.
+// and the callouts become a legend under it. Screen readers always read
+// the legend, not the drawing.
 import Figure from "./Figure.astro";
 import { color, type Hue } from "./hues";
 
@@ -57,16 +58,22 @@ for (const part of parts) {
 
 const legend = [
   ...groups.map((g) => ({ label: g.label, sub: "", hue: "ink" as Hue })),
-  ...parts.filter((p) => p.label).map((p) => ({ label: p.label!, sub: p.sub ?? "", hue: p.hue ?? "ink" })),
+  ...parts
+    .filter((p) => p.label)
+    .map((p) => ({
+      label: p.label!,
+      sub: [p.sub, p.over].filter(Boolean).join("; "),
+      hue: p.hue ?? "ink",
+    })),
 ];
 ---
 
-<Figure alt={alt} caption={caption} label={label}>
+<Figure alt={alt} caption={caption} label={label} text>
   <div
     class:list={["an", `rows-${rows}`, { top }]}
     style={`--size:${size}px;--chars:${chars}`}
   >
-    <div class="an-line">
+    <div class="an-line" aria-hidden="true">
       {
         blocks.map((block) => {
           // Each part stays on one line of markup. The line is white-space:
@@ -216,11 +223,17 @@ const legend = [
     white-space: nowrap;
   }
 
+  /* In a wide frame, the legend is for screen readers only. */
   .an-legend {
-    display: none;
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
 
-  @container (max-width: 640px) {
+  @container (max-width: 900px) {
     .an,
     .an.top,
     .an.rows-1,
@@ -240,6 +253,12 @@ const legend = [
       display: none;
     }
     .an-legend {
+      position: static;
+      width: auto;
+      height: auto;
+      overflow: visible;
+      clip-path: none;
+      white-space: normal;
       display: grid;
       grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
       gap: 10px 18px;

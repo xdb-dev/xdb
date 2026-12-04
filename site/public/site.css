@@ -18,7 +18,7 @@ code, pre, kbd { font-family: var(--mono); }
 section { padding: 80px 0; border-top: 1px dashed var(--line); }
 section.hero { border-top: 0; padding: 56px 0 0; }
 
-h1, h2, h3 { margin: 0; letter-spacing: -.02em; }
+h1, h2, h3 { margin: 0; letter-spacing: -.02em; text-wrap: balance; }
 h1 { font-size: clamp(36px, 4.8vw, 56px); line-height: 1.02; font-weight: 600; letter-spacing: -.03em; }
 h2 { font-size: clamp(28px, 3.2vw, 38px); line-height: 1.1; font-weight: 600; margin-bottom: 12px; }
 h3 { font-size: 17px; font-weight: 600; margin-bottom: 6px; }
@@ -56,7 +56,10 @@ header.top ul { display: flex; gap: 22px; list-style: none; margin: 0; padding: 
 header.top a { text-decoration: none; color: var(--muted); }
 header.top a:hover { color: var(--ink); }
 @media (max-width: 760px) { header.top .sec { display: none; } }
-@media (max-width: 380px) { header.top .logo span { display: none; } }
+@media (max-width: 480px) {
+  header.top .logo span { display: none; }
+  header.top ul { gap: 16px; }
+}
 section { scroll-margin-top: 60px; }
 
 /* buttons and install chip */
@@ -72,12 +75,12 @@ section { scroll-margin-top: 60px; }
 .btn.ghost { background: #fff; color: var(--ink); border-color: var(--line); }
 .btn.ghost:hover { border-color: var(--accent); color: var(--accent); }
 .cmd {
-  font-family: var(--mono); font-size: 13.5px;
+  font-family: var(--mono); font-size: 13px;
   border: 1px solid var(--line); background: #fff; padding: 8px 8px 8px 14px;
   display: inline-flex; gap: 10px; align-items: center; max-width: 100%;
 }
 .cmd .pr { color: var(--accent); }
-.cmd code { overflow-x: auto; white-space: nowrap; scrollbar-width: none; }
+.cmd code { min-width: 0; overflow-wrap: anywhere; }
 
 /* the copy buttons of the install chip and the get-started steps */
 .copy {
@@ -128,7 +131,7 @@ pre .cm { color: var(--muted); }
 pre .st { color: var(--c-val); }
 pre .pr { color: var(--accent); font-weight: 600; }
 .win { background: #fff; border: 1px solid var(--line); }
-.win .tab { display: flex; align-items: center; gap: 8px; padding: 7px 14px; border-bottom: 1px solid var(--line); background: var(--bg2); font-family: var(--mono); font-size: 11.5px; color: var(--muted); }
+.win .tab { display: flex; align-items: center; gap: 8px; padding: 7px 14px; border-bottom: 1px solid var(--line); background: var(--bg2); font-family: var(--mono); font-size: 12.5px; color: var(--muted); }
 .win pre { border: 0; }
 
 /* cards */
@@ -151,10 +154,10 @@ a.card:hover h3::after, a.card:focus-visible h3::after { opacity: 1; }
 
 /* terminal replay, driven by replay.js */
 .term .tab { justify-content: space-between; }
-.term .tab code { font-size: 11px; }
+.term .tab code { font-size: 12px; }
 .term .ctl { display: flex; gap: 6px; }
 .term button {
-  font: inherit; font-size: 11px; color: var(--muted); cursor: pointer;
+  font: inherit; font-size: 12px; color: var(--muted); cursor: pointer;
   background: var(--card); border: 1px solid var(--line); padding: 2px 9px;
 }
 .term button:hover:not(:disabled) { color: var(--ink); border-color: var(--accent); }
@@ -177,8 +180,7 @@ a.card:hover h3::after, a.card:focus-visible h3::after { opacity: 1; }
 
 /* the still frame and the play button, as on a video */
 .term .stage { position: relative; }
-.term .stage[data-state="poster"] .screen,
-.term .stage[data-state="done"] .screen { filter: blur(1.5px); opacity: .45; }
+.term .stage[data-state="poster"] .screen { filter: blur(1.5px); opacity: .45; }
 .term .stage[data-state="poster"] .cur,
 .term .stage[data-state="done"] .cur { display: none; }
 .term .screen { cursor: default; }
@@ -190,7 +192,8 @@ a.card:hover h3::after, a.card:focus-visible h3::after { opacity: 1; }
   border: 0; cursor: pointer; color: var(--ink);
 }
 .term .overlay[hidden] { display: none; }
-.term .stage[data-state="paused"] .overlay { background: color-mix(in srgb, var(--card) 20%, transparent); }
+/* A paused replay keeps its output clear. The control sits at the bottom. */
+.term .stage[data-state="paused"] .overlay { background: transparent; justify-content: flex-end; padding-bottom: 20px; }
 .term .overlay .play {
   width: 68px; height: 68px; border-radius: 50%; background: var(--accent);
   display: grid; place-items: center; box-shadow: 0 8px 24px rgba(43, 78, 230, .35);
@@ -205,6 +208,7 @@ a.card:hover h3::after, a.card:focus-visible h3::after { opacity: 1; }
 .term .overlay:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .term .ov-title { font-family: var(--sans); font-size: 18px; font-weight: 600; letter-spacing: -.01em; }
 .term .ov-meta { font-family: var(--hand); font-size: 15px; color: var(--muted); }
+.term .ov-title, .term .ov-meta { background: var(--card); padding: 2px 10px; }
 .term .progress { height: 3px; background: var(--bg2); border-top: 1px solid var(--line); }
 .term .progress span { display: block; width: 0; height: 100%; background: var(--accent); transition: width .15s linear; }
 @media (prefers-reduced-motion: reduce) {
@@ -236,7 +240,8 @@ a.card:hover h3::after, a.card:focus-visible h3::after { opacity: 1; }
   border: 1.5px solid var(--accent); border-radius: 50% 45% 55% 50% / 55% 50% 50% 45%;
 }
 .step b { display: block; margin-bottom: 4px; }
-.step p { color: var(--muted); font-size: 14.5px; }
+.step p { color: var(--muted); font-size: 14.5px; text-wrap: pretty; }
+.step p code { overflow-wrap: anywhere; }
 .step pre { margin-top: 10px; font-size: 12.5px; }
 
 footer { padding: 40px 0; border-top: 1px dashed var(--line); font-size: 14px; color: var(--muted); }
@@ -247,3 +252,31 @@ footer a:hover { color: var(--ink); }
 
 .stack { display: grid; gap: 18px; min-width: 0; }
 .stack > * { min-width: 0; }
+
+/* the link past the nav, for the keyboard */
+.skip { position: absolute; left: 8px; top: -60px; z-index: 20; padding: 8px 12px; background: var(--card); border: 1px solid var(--accent); }
+.skip:focus { top: 8px; }
+
+/* phones: code wraps, and each copy button has a row of its own */
+@media (max-width: 640px) {
+  .stack pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; }
+}
+@media (max-width: 640px), (pointer: coarse) {
+  .copyable { display: flex; flex-direction: column-reverse; gap: 6px; }
+  .copyable .copy { position: static; align-self: flex-end; }
+  .copyable pre { padding-right: 18px; }
+}
+
+/* touch: targets of 44px */
+@media (pointer: coarse) {
+  .copy, .term button:not(.overlay) { min-height: 44px; min-width: 44px; }
+  header.top ul a { display: inline-block; padding: 12px 0; }
+}
+
+
+/* the narrowest phones: the three nav links stay on one line */
+@media (max-width: 360px) {
+  header.top nav { gap: 12px; padding: 0 14px; }
+  header.top .logo img { width: 80px; height: 24px; }
+  header.top ul { gap: 12px; font-size: 13px; }
+}

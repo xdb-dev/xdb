@@ -2,18 +2,21 @@
 // The frame of every figure. A form in this directory draws inside it.
 // The frame is .not-content, so the prose styles of a docs page do not
 // reach the drawing. The alt is the text alternative of the whole figure.
-// label numbers the figure on the landing page, such as "fig. 1".
+// label numbers the figure on the landing page, such as "fig. 1". A form
+// that carries its own text sets `text`, so a screen reader reads that text
+// and does not take the figure as one image.
 interface Props {
   alt: string;
   caption?: string;
   label?: string;
   class?: string;
+  text?: boolean;
 }
 
-const { alt, caption, label, class: extra } = Astro.props;
+const { alt, caption, label, class: extra, text } = Astro.props;
 ---
 
-<figure class:list={["frame", "xf", "not-content", extra]} role="img" aria-label={alt}>
+<figure class:list={["frame", "xf", "not-content", extra]} role={text ? undefined : "img"} aria-label={alt}>
   <div class="xf-body">
     <slot />
   </div>
