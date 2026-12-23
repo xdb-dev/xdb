@@ -82,6 +82,7 @@ func commands() []command {
 		cmdWalk,
 		cmdWatch,
 		cmdBatch,
+		cmdServe,
 		newDescribeCommand(),
 	}
 }
