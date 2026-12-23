@@ -29,6 +29,7 @@ Follow end-to-end workflows with synced CLI and Go steps:
 - [SQLite, Postgres, and ejecting](./guides/sqlite-postgres-and-ejecting.mdx): Configure single-file, directory, or server namespace layouts, inspect generated SQL tables, and eject to plain SQL.
 - [Use XDB from an agent](./guides/use-with-agents.mdx): Discover commands and live schemas with `xdb describe`, pass explicit flags, pipe JSON and NDJSON, and parse structured errors.
 - [Embed XDB in Go](./guides/embed-in-go.mdx): Bind Go structs with `xdb.Collection[T]`, run single-namespace transactions, and implement custom storage drivers.
+- [Use XDB in TypeScript & the browser (xdb.js)](./guides/xdb-js.mdx): Run optimistic Zod collections, IndexedDB persistence, fluent live joins, React 19 hooks, and `xdb serve` daemon sync with `@xdb-dev/xdb`.
 
 ## Reference
 
@@ -42,6 +43,7 @@ Look up exact CLI flags, Go signatures, filter operators, and wire payloads:
 - [Migrations](./reference/migrations.mdx): Change classifications, `renamed_from` hints, plans, and destructive safety gates.
 - [Watch](./reference/watch.mdx): Event operations, NDJSON wire shapes, cursor formats, and log retention.
 - [Errors](./reference/errors.mdx): Error codes, CLI exit codes, JSON `stderr` payloads, and Go sentinels.
+- [xdb.js (`@xdb-dev/xdb`)](./reference/xdb-js.mdx): Package exports, `createDB`, `createCollection`, `QueryBuilder`, React hooks, `SyncAdapter`, and `xdb serve` HTTP/SSE endpoints.
 
 ## Architecture
 
@@ -60,4 +62,5 @@ Explore how the core model, shared SQL engine, and backend drivers fit together:
 | `github.com/xdb-dev/xdb/driver/postgres` | Native `pgx` Postgres driver (`postgres.Open`) with database-per-namespace or single-database mode, `LISTEN/NOTIFY`, and snapshot watch. |
 | `github.com/xdb-dev/xdb/driver/sqlstore` | Shared SQL query, edge, migration, and KV engine for relational `Dialect` implementations. |
 | `github.com/xdb-dev/xdb/driver/drivertest` | Conformance and benchmark suite for `Driver` implementations. |
-| `github.com/xdb-dev/xdb/cmd/xdb` | Direct CLI binary. Opens `~/.xdb/data`, a SQLite path, or a `postgres://` DSN. |
+| `github.com/xdb-dev/xdb/cmd/xdb` | Direct CLI binary and `xdb serve` HTTP/SSE sync daemon. Opens `~/.xdb/data`, a SQLite path, or a `postgres://` DSN. |
+| `@xdb-dev/xdb` ([xdb.js](https://github.com/xdb-dev/xdb.js)) | TypeScript and browser edition with `memory` and `idb` drivers, optimistic Zod collections, fluent live joins, React 19 hooks, and daemon sync. |

@@ -1,0 +1,173 @@
+---
+title: Use XDB in TypeScript & the browser (xdb.js)
+description: Run typed records, graph edges, optimistic Zod collections, live joins, React 19 hooks, and daemon sync in TypeScript and the browser with @xdb-dev/xdb.
+read_when:
+  - You build a browser or TypeScript app on XDB
+  - You want optimistic local collections backed by IndexedDB with field-level live queries
+  - You sync a browser store with `xdb serve` or a custom backend like LittleWork
+---
+
+`@xdb-dev/xdb` (`xdb.js`) is the TypeScript and browser edition of XDB. It implements the same v0.2 data model as Go XDB — immutable records (`_uri`, `_version`, `_updated`), `strict` and `kv` schemas, `single`/`many`/`*` graph edges, JSON filters with SQL three-valued logic and `icontains`, batched reads/writes, single-namespace transactions, and cursor-based `Watch` events — with an optimistic reactive layer on top for browser UIs.
+
+## 1. Install and open a database
+
+Install `@xdb-dev/xdb` (and optionally `zod` for typed schema validation):
+
+```bash
+pnpm add @xdb-dev/xdb zod
+```
+
+Open a database with `memory()` (tests, SSR, ephemeral state) or `idb(name)` (IndexedDB persistence across `schemas`, `records`, `edges`, and `events` object stores):
+
+```ts
+import { z } from "zod";
+import { createDB, createCollection } from "@xdb-dev/xdb";
+import { idb } from "@xdb-dev/xdb/idb";
+
+const User = z.object({
+  id: z.string(),
+  name: z.string(),
+  active: z.boolean().default(true),
+});
+
+const Post = z.object({
+  id: z.string(),
+  title: z.string(),
+  author: z.string(), // single edge target ID
+  views: z.number().int().default(0),
+});
+
+export const users = createCollection({ uri: "xdb://app/users", schema: User });
+export const posts = createCollection({
+  uri: "xdb://app/posts",
+  schema: Post,
+  edges: {
+    author: { target: "users", cardinality: "single", required: true },
+    tags: { target: "tags", cardinality: "many" },
+    mentions: { target: "*" },
+  },
+});
+
+const db = await createDB({
+  driver: idb("myapp"),
+  collections: { users, posts },
+});
+```
+
+Without a `schema`, a collection defaults to `kv` mode for arbitrary key-value attributes.
+
+## 2. Optimistic writes, inline expand, and graph edges
+
+Collection writes (`insert`, `update`, `delete`) apply synchronously to the in-memory `RecordCache` so UI updates immediately, then persist asynchronously through the `Driver`. If the driver rejects (for example, a foreign-key `SCHEMA_VIOLATION` or `UNIQUE_VIOLATION`), the cache rolls back automatically and `tx.isPersisted.promise` rejects with an `XDBError`:
+
+```ts
+users.insert({ id: "u-1", name: "Ada", active: true });
+const tx = posts.insert({
+  id: "p-1",
+  title: "First principles",
+  author: "u-1",
+  views: 0,
+});
+await tx.isPersisted.promise;
+
+posts.update("p-1", (draft) => {
+  draft.views += 1;
+});
+
+// Hydrate single edges inline synchronously from cache
+const hydrated = posts.get("p-1", { expand: ["author"] });
+// hydrated.author => { id: "u-1", name: "Ada", active: true }
+
+// Many and polymorphic edges + cycle-safe walk
+await posts.link("p-1", "tags", "xdb://app/tags/ts", { pinned: true });
+const tags = await posts.neighbors("p-1", "tags", { includeRecords: true });
+const related = await posts.walk("p-1", "mentions", { maxDepth: 4 });
+```
+
+## 3. Fluent live queries and React 19 hooks
+
+`db.live` and React's `useLiveQuery` execute fluent joins directly against `RecordCache` (with no datalog tuple index) and track **field-level footprints**. Updating `post.views` will not re-run or re-render a live query that only selected `post.title`:
+
+```tsx
+import { XDBProvider, useLiveQuery, useRecord } from "@xdb-dev/xdb/react";
+import { and, eq, gt, icontains } from "@xdb-dev/xdb";
+
+function PopularPosts() {
+  const { data } = useLiveQuery((q) =>
+    q
+      .from({ post: posts })
+      .innerJoin({ user: users }, ({ post, user }) => eq(post.author, user.id))
+      .where(({ post, user }) =>
+        and(gt(post.views, 100), icontains(post.title, "xdb"), eq(user.active, true)),
+      )
+      .select(({ post, user }) => ({
+        id: post.id,
+        title: post.title,
+        by: user.name,
+      }))
+      .orderBy(({ post }) => post.views, "desc")
+      .limit(20),
+  );
+
+  return (
+    <ul>
+      {data.map((row) => (
+        <li key={row.id}>
+          {row.title} — {row.by}
+        </li>
+      ))}
+    </ul>
+  );
+}
+```
+
+## 4. Direct Store, JSON filters, and batch operations
+
+The underlying `db.store` exposes the exact Go XDB v0.2 async surface (`define`, `plan`, `apply`, `get`, `getMany`, `list`, `put`, `putMany`, `patch`, `delete`, `deleteMany`, `link`, `unlink`, `neighbors`, `backlinks`, `walk`, `tx`, `watch`):
+
+```ts
+const page = await db.store.list("xdb://app/posts", {
+  filter: { title: { icontains: "xdb" }, views: { gte: 100 } },
+  expand: ["author"],
+  orderBy: ["-views"],
+  limit: 20,
+});
+
+const byURI = await db.store.getMany(["xdb://app/posts/p-1", "xdb://app/posts/p-2"]);
+await db.store.putMany([recA, recB]); // parent-first FK ordering
+```
+
+## 5. Sync seamlessly with `xdb serve` or a custom backend
+
+Start the built-in HTTP + SSE sync daemon from the `xdb` CLI:
+
+```bash
+xdb serve --store ./data --addr 127.0.0.1:7777
+```
+
+Connect `xdb.js` with `xdbDaemonAdapter` (the default sync backend). Local mutations push automatically over `POST /v1/events`, initial state pulls from `GET /v1/events`, and live remote changes stream over SSE `GET /v1/watch` without echo loops:
+
+```ts
+import { createDB } from "@xdb-dev/xdb";
+import { idb } from "@xdb-dev/xdb/idb";
+import { xdbDaemonAdapter } from "@xdb-dev/xdb/sync";
+
+const db = await createDB({
+  driver: idb("myapp"),
+  collections: { users, posts },
+  sync: {
+    adapter: xdbDaemonAdapter({ url: "http://127.0.0.1:7777" }),
+    scopes: ["xdb://app"],
+  },
+});
+```
+
+To sync with a custom backend such as LittleWork, swap in `lwDaemonAdapter` (or implement the 3-method `SyncAdapter` interface: `pull`, `push`, and optional `subscribe`):
+
+```ts
+import { lwDaemonAdapter } from "@xdb-dev/xdb/sync";
+
+const adapter = lwDaemonAdapter({ url: "http://127.0.0.1:8080" });
+```
+
+See the [xdb.js Reference](../reference/xdb-js.mdx) for all exports, options, and the `xdb serve` HTTP/SSE wire protocol.

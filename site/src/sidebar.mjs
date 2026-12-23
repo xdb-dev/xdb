@@ -18,6 +18,7 @@ const GUIDES = [
   "sqlite-postgres-and-ejecting",
   "use-with-agents",
   "embed-in-go",
+  "xdb-js",
 ];
 
 const REFERENCE = [
@@ -29,6 +30,7 @@ const REFERENCE = [
   "migrations",
   "watch",
   "errors",
+  "xdb-js",
 ];
 
 const CONCEPTS = new URL("../../docs/concepts/", import.meta.url);
@@ -106,8 +108,13 @@ export const sidebar = [
     ],
   },
   {
-    label: "GitHub",
+    label: "GitHub (Go)",
     link: "https://github.com/xdb-dev/xdb",
+    attrs: { target: "_blank" },
+  },
+  {
+    label: "GitHub (xdb.js)",
+    link: "https://github.com/xdb-dev/xdb.js",
     attrs: { target: "_blank" },
   },
   {
