@@ -32,7 +32,7 @@ The landing page is `src/pages/index.astro`. Its styles and scripts are in `publ
 - `public/tokens.css`: the colours, the fonts, and `--marker`, the shape of a marker stroke. The docs load the same file.
 - `public/site.css`: styles. Cream background, one blue accent, dashed section rules. The `.underlined` rule draws a marker stroke in the accent colour under "Storage is a detail." The `Anatomy` figure draws the same stroke in the hue of each part.
 - `public/og.html` / `public/og.png`: the social card. See below.
-- `public/fonts/Excalifont-Regular.woff2`: Excalidraw's hand-drawn font, Latin subset (SIL Open Font License 1.1). The tagline, the figure captions, and the replay labels use it.
+- `public/fonts/Excalifont-Regular.woff2`: Excalidraw's hand-drawn font, Latin subset (SIL Open Font License 1.1). The figure captions, step numbers, and replay labels use it.
 
 Inter and JetBrains Mono load from Google Fonts and fall back to system fonts when offline.
 

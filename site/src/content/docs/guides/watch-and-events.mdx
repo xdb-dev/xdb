@@ -1,0 +1,135 @@
+---
+title: Watch and events
+description: Stream record and edge mutations directly from SQLite or Postgres and resume cleanly with stateless cursors.
+package: driver/sqlite, driver/postgres
+read_when:
+  - You trigger an agent, worker, or UI update when records or edges change
+  - You resume an event consumer after a restart without missed writes
+  - You configure retention on the _xdb_events log
+---
+
+import CodeTabs from "../../../components/docs/CodeTabs.astro";
+import Sequence from "../../../components/figures/Sequence.astro";
+
+In this guide, you stream committed record and edge mutations directly from a SQLite or Postgres namespace database, resume an offline consumer with a stateless cursor, and prune old log rows automatically with `EventTTL`.
+
+Go examples omit error checks for brevity; see the [Errors reference](../reference/errors.mdx) for error handling patterns.
+
+<Sequence
+  alt="A writer puts v1 of posts/p-1, which the watcher receives with cursor c1. While the watcher is offline, the writer patches posts/p-1 to v2. The watcher reconnects with --since c1 and replays v2 from _xdb_events before streaming live writes."
+  caption="stateless cursor replay"
+  actors={[{ name: "writer" }, { name: "_xdb_events", mono: true }, { name: "watcher" }]}
+  messages={[
+    { from: 0, to: 1, label: "put posts/p-1 (v1)" },
+    { from: 1, to: 2, label: "event · cursor c1", hue: "attr" },
+    { from: 0, to: 1, label: "patch posts/p-1 (v2)" },
+    { from: 2, to: 1, label: "watch --since c1", hue: "muted" },
+    { from: 1, to: 2, label: "replay v2 · cursor c2", result: ["caught up", "attr"] },
+  ]}
+  foot="cursors are stateless tokens scoped to one namespace database"
+/>
+
+## 1. Stream live mutations
+
+Subscribe to a namespace, a single schema, or one record with `xdb watch` or `Store.Watch`. Watch runs directly against the database with no daemon, broker, or server-side consumer registration. Cancel `ctx` in Go (or send `SIGINT` in the shell) to close the stream cleanly.
+
+<CodeTabs title="Stream changes for a namespace, schema, or record">
+<div slot="cli">
+
+```bash
+xdb watch                           # default namespace
+xdb watch --uri xdb://billing       # billing namespace
+xdb watch --uri posts               # one schema
+xdb watch --uri posts/p-1           # one record
+```
+
+</div>
+<div slot="go">
+
+```go
+ctx, cancel := context.WithCancel(ctx)
+defer cancel()
+
+for ev, _ := range st.Watch(ctx, "posts") {
+	fmt.Printf("%s %s cursor=%s\n", ev.Op(), ev.URI(), ev.Cursor())
+}
+```
+
+</div>
+</CodeTabs>
+
+`xdb watch` writes one NDJSON event per line on `stdout`:
+
+```json
+{"cursor":"1","op":"put","uri":"xdb:///posts/p-1","version":1,"data":{"author":"u-1","status":"draft","title":"Hello"},"ts":"2026-12-19T10:00:00Z"}
+{"cursor":"2","op":"patch","uri":"xdb:///posts/p-1","version":2,"data":{"status":"published"},"ts":"2026-12-19T10:00:05Z"}
+{"cursor":"3","op":"link","uri":"xdb:///posts/p-1","data":{"edge":"tags","dst":"xdb:///tags/go","props":{"pinned":true}},"ts":"2026-12-19T10:00:09Z"}
+{"cursor":"4","op":"unlink","uri":"xdb:///posts/p-1","data":{"edge":"tags","dst":"xdb:///tags/go"},"ts":"2026-12-19T10:00:12Z"}
+{"cursor":"5","op":"delete","uri":"xdb:///posts/p-1","ts":"2026-12-19T10:00:20Z"}
+```
+
+| Event `op` | `uri` | `version` | `data` |
+| --- | --- | --- | --- |
+| `put` | Record URI | New record version | Full record attributes |
+| `patch` | Record URI | New record version | Patched attributes (`null` for unset fields) |
+| `delete` | Record URI | Omitted | Omitted |
+| `link` | Source record URI | Omitted on `many` edges | `{"edge": "...", "dst": "...", "props": {...}}` |
+| `unlink` | Source record URI | Omitted on `many` edges | `{"edge": "...", "dst": "..."}` |
+
+See the [Watch reference](../reference/watch.mdx) for every `xdb.Event` accessor and wire field.
+
+## 2. Save a cursor and resume with `--since`
+
+Without `--since` (`xdb.Since`), watch starts at the current tail of `_xdb_events` and emits only future writes. Persist each processed `cursor` as an opaque string (for example in a file or a `kv` schema such as `checkpoints`), then pass it back on reconnect to replay missed commits before streaming live changes.
+
+<CodeTabs title="Replay missed events from a saved cursor">
+<div slot="cli">
+
+```bash
+xdb watch --uri posts --since 2
+```
+
+</div>
+<div slot="go">
+
+```go
+_ = st.Define(ctx, xdb.Schema("checkpoints", xdb.ModeKV))
+
+val, _ := st.GetField(ctx, "checkpoints/worker-1#cursor")
+lastCursor, _ := val.AsString()
+
+for ev, _ := range st.Watch(ctx, "posts", xdb.Since(lastCursor)) {
+	fmt.Printf("%s %s\n", ev.Op(), ev.URI())
+	lastCursor = ev.Cursor()
+
+	cp, _ := xdb.NewRecord("checkpoints/worker-1", xdb.Attr("cursor", lastCursor))
+	_, _ = st.Patch(ctx, cp)
+}
+```
+
+</div>
+</CodeTabs>
+
+Every write transaction appends its event row to `_xdb_events` inside the same SQL transaction as the data mutation:
+
+| Backend | Delivery mechanism | Cursor format | Out-of-order commit safety |
+| --- | --- | --- | --- |
+| SQLite | Checks `PRAGMA data_version` every 25ms on a dedicated connection; queries `_xdb_events` only when another connection or process commits. | Monotonic `seq` integer (`"42"`) | SQLite serializes writers with `BEGIN IMMEDIATE`, so `seq` order matches commit order. |
+| Postgres | Sends `NOTIFY xdb_changes` in the write `pgx.Batch`; watcher runs `LISTEN xdb_changes` with a fallback poll (`postgres.WatchPollInterval`, default `2s`). | Snapshot range `"lo/hi/seq"` | Queries `pg_visible_in_snapshot(txid, ...)` between `pg_current_snapshot()` boundaries so late-committing transactions with lower `seq` values are never skipped. |
+
+See [Watch](../../../../../docs/concepts/watch.md) for snapshot visibility and multi-process delivery details.
+
+## 3. Bound event log size with `EventTTL`
+
+By default, `_xdb_events` retains all events (`EventTTL` is `0`). Pass `EventTTL` when opening the SQLite or Postgres driver in Go to prune expired events lazily inside each write transaction without a background worker:
+
+```go
+// SQLite
+sqliteDrv, _ := sqlite.Open("./data", sqlite.EventTTL(24*time.Hour))
+
+// Postgres
+pgDrv, _ := postgres.Open(dsn, postgres.EventTTL(24*time.Hour))
+_, _ = sqliteDrv, pgDrv
+```
+
+Set `EventTTL` longer than the maximum offline window of your `--since` consumers so saved cursors remain within the retained log.

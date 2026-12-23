@@ -1,0 +1,281 @@
+---
+title: Filters
+description: Filter records and links with 11 comparison, string, set, and null operators, logical combinators, and SQL NULL rules.
+tableOfContents: false
+---
+
+import RefSection from "../../../components/docs/RefSection.astro";
+import VerbBadge from "../../../components/docs/VerbBadge.astro";
+import ParamList from "../../../components/docs/ParamList.astro";
+import Param from "../../../components/docs/Param.astro";
+import CodeTabs from "../../../components/docs/CodeTabs.astro";
+
+<RefSection id="comparison-operators">
+
+## Comparison and set operators
+
+<VerbBadge verb="COMPARE" signature='{"<field>": {"<op>": <value>}}' />
+
+A bare scalar value (`{"status": "published"}`) is shorthand for `{"status": {"eq": "published"}}`. Multiple operators on one field (`{"views": {"gte": 100, "lt": 5000}}`) are combined with `$and`. JSON numbers without a fraction or exponent parse as `Int`; other numbers parse as `Float`. `Int` and `Float` values compare numerically, `Bytes` operands take standard base64 strings, and `Time` attributes compare against RFC 3339 strings or `time.Time` values.
+
+<ParamList title="Operators (7 of 11)">
+  <Param name="eq" type="scalar">`xdb.OpEq` / `xdb.Eq(field, val)`. Equal to a string, number, bool, time, or bytes value.</Param>
+  <Param name="ne" type="scalar">`xdb.OpNe` / `xdb.Ne(field, val)`. Not equal to the value.</Param>
+  <Param name="gt" type="scalar">`xdb.OpGt` / `xdb.Gt(field, val)`. Strictly greater than the value.</Param>
+  <Param name="gte" type="scalar">`xdb.OpGte` / `xdb.Gte(field, val)`. Greater than or equal to the value.</Param>
+  <Param name="lt" type="scalar">`xdb.OpLt` / `xdb.Lt(field, val)`. Strictly less than the value.</Param>
+  <Param name="lte" type="scalar">`xdb.OpLte` / `xdb.Lte(field, val)`. Less than or equal to the value.</Param>
+  <Param name="in" type="array">`xdb.OpIn` / `xdb.In(field, vals...)`. Equal to any scalar in the array. An empty array matches no records.</Param>
+</ParamList>
+
+<div slot="rail">
+
+<CodeTabs title="Request">
+<div slot="cli">
+
+```bash
+xdb ls --uri posts --filter '{
+  "status": { "in": ["published", "review"] },
+  "views":  { "gte": 100, "lt": 5000 }
+}' -o json
+```
+
+</div>
+<div slot="go">
+
+```go
+page, _ := st.List(ctx, "posts",
+	xdb.In("status", "published", "review"),
+	xdb.Gte("views", 100),
+	xdb.Lt("views", 5000),
+)
+for rec := range page.All() {
+	_ = rec.URI()
+}
+```
+
+</div>
+</CodeTabs>
+
+```json
+{
+  "items": [
+    {
+      "_uri": "xdb:///posts/p-1",
+      "_version": 2,
+      "_updated": "2026-12-19T10:05:00Z",
+      "status": "published",
+      "title": "How SQLite indexes work",
+      "views": 420
+    }
+  ],
+  "total": 1,
+  "next_offset": 1
+}
+```
+
+</div>
+
+</RefSection>
+
+<RefSection id="string-and-null-operators">
+
+## String matching and SQL NULL rules
+
+<VerbBadge verb="STR / NULL" signature='{"<field>": {"is_null": true}}' />
+
+String operators perform literal matching on `string` fields (`contains`, `starts_with`, `ends_with` are case-sensitive; `icontains` is case-insensitive). For missing or `null` attributes, XDB enforces SQL three-valued logic across SQL drivers and in-memory evaluation alike: any comparison (`eq`, `ne`, `gt`, `gte`, `lt`, `lte`, `in`, `contains`, `icontains`, `starts_with`, `ends_with`) against a missing or `null` attribute evaluates to `unknown`, `$not` of `unknown` stays `unknown`, and only `true` matches. Raw `null` operands (`{"deleted_at": null}` or `{"eq": null}`) are rejected with `ErrInvalidFilter`; always test nullability with `is_null`.
+
+<ParamList title="Operators (4 of 11)">
+  <Param name="contains" type="string">`xdb.OpContains` / `xdb.Contains(field, substr)`. Field is a `string` containing `substr` (case-sensitive).</Param>
+  <Param name="icontains" type="string">`xdb.OpIContains` / `xdb.IContains(field, substr)`. Field is a `string` containing `substr` (case-insensitive).</Param>
+  <Param name="starts_with" type="string">`xdb.OpStartsWith` / `xdb.StartsWith(field, prefix)`. Field is a `string` starting with `prefix`.</Param>
+  <Param name="ends_with" type="string">`xdb.OpEndsWith` / `xdb.EndsWith(field, suffix)`. Field is a `string` ending with `suffix`.</Param>
+  <Param name="is_null" type="bool">`xdb.OpIsNull` / `xdb.IsNull(field, null)`. `true` matches when the attribute is absent or `null`; `false` matches when present and non-null.</Param>
+</ParamList>
+
+<div slot="rail">
+
+<CodeTabs title="Request">
+<div slot="cli">
+
+```bash
+xdb ls --uri posts --filter '{
+  "title": {
+    "starts_with": "How",
+    "contains": "SQLite"
+  },
+  "deleted_at": { "is_null": true }
+}' -o json
+```
+
+</div>
+<div slot="go">
+
+```go
+page, _ := st.List(ctx, "posts",
+	xdb.StartsWith("title", "How"),
+	xdb.Contains("title", "SQLite"),
+	xdb.IsNull("deleted_at", true),
+)
+_ = page.Total()
+```
+
+</div>
+</CodeTabs>
+
+```json
+{
+  "items": [
+    {
+      "_uri": "xdb:///posts/p-1",
+      "_version": 2,
+      "_updated": "2026-12-19T10:05:00Z",
+      "status": "published",
+      "title": "How SQLite indexes work",
+      "views": 420
+    }
+  ],
+  "total": 1,
+  "next_offset": 1
+}
+```
+
+</div>
+
+</RefSection>
+
+<RefSection id="logical-combinators">
+
+## Logical combinators
+
+<VerbBadge verb="LOGIC" signature='{"$and": [...], "$or": [...], "$not": {...}}' />
+
+Sibling keys in a filter object and multiple `Filter` or `FilterJSON` options passed to `Store.List` are implicitly joined with `$and`. Use `$or` for disjunction and `$not` for negation. Under three-valued NULL rules, `{"$not": {"tag": "legacy"}}` does not match records where `tag` is `null` or missing; write `{"$or": [{"tag": {"ne": "legacy"}}, {"tag": {"is_null": true}}]}` to include them.
+
+<ParamList title="Combinators">
+  <Param name="$and" type="[]Filter">`xdb.And(filters...)`. Matches when every term evaluates to `true`. `And()` with zero terms matches every record.</Param>
+  <Param name="$or" type="[]Filter">`xdb.Or(filters...)`. Matches when at least one term evaluates to `true`. `Or()` with zero terms matches no records.</Param>
+  <Param name="$not" type="Filter">`xdb.Not(f)`. Inverts `true` and `false`; `unknown` (missing or `null` operand) stays `unknown`.</Param>
+</ParamList>
+
+<div slot="rail">
+
+<CodeTabs title="Request">
+<div slot="cli">
+
+```bash
+xdb ls --uri posts --filter '{
+  "$or": [
+    { "author": "u-1" },
+    { "views": { "gte": 1000 } }
+  ],
+  "$not": { "status": "archived" }
+}' -o json
+```
+
+</div>
+<div slot="go">
+
+```go
+page, _ := st.List(ctx, "posts",
+	xdb.Or(
+		xdb.Eq("author", "u-1"),
+		xdb.Gte("views", 1000),
+	),
+	xdb.Not(xdb.Eq("status", "archived")),
+)
+_ = page.Len()
+```
+
+</div>
+</CodeTabs>
+
+```json
+{
+  "items": [
+    {
+      "_uri": "xdb:///posts/p-1",
+      "_version": 2,
+      "_updated": "2026-12-19T10:05:00Z",
+      "author": "u-1",
+      "status": "published",
+      "title": "How SQLite indexes work",
+      "views": 420
+    }
+  ],
+  "total": 1,
+  "next_offset": 1
+}
+```
+
+</div>
+
+</RefSection>
+
+<RefSection id="system-fields-and-ast">
+
+## System fields, ParseFilter, and Match
+
+<VerbBadge verb="AST" signature="xdb.ParseFilter(data) (Filter, error)" />
+
+Every record exposes three system fields for filtering and `OrderBy` (`--order`). In Go, `ParseFilter` compiles a JSON query object into an immutable `xdb.Filter` AST, `FilterJSON` passes raw JSON bytes straight to `List`, `Filter.Match` evaluates the AST against a `Record` in memory, and `Filter.MarshalJSON` emits canonical JSON where every leaf is `{"field":{"op":val}}`. Any invalid type passed to a Go constructor (`xdb.Eq`, `xdb.In`, ...) is captured on `Filter.Err()` and reported by `Store.List` or `MarshalJSON` as `ErrInvalidFilter`.
+
+<ParamList title="System fields">
+  <Param name="id" type="string">Record identifier (`rec.URI().ID()`). Supports `eq`, `in`, `starts_with`, `contains`, `ends_with`, and range comparisons.</Param>
+  <Param name="_version" type="int">Stamped record revision (`rec.Version()`).</Param>
+  <Param name="_updated" type="time">Last write timestamp in UTC (`rec.Updated()`), comparable against RFC 3339 strings or `time.Time`.</Param>
+</ParamList>
+
+| Go API | Signature | Behavior |
+| --- | --- | --- |
+| `xdb.ParseFilter` | `(data []byte) (Filter, error)` | Parses a JSON filter object into an immutable `Filter`. Errors wrap `ErrInvalidFilter`. |
+| `xdb.FilterJSON` | `json.RawMessage` (`ListOption`) | Passes raw JSON query bytes directly to `List`, `Neighbors`, or `Backlinks`. |
+| `f.Match` | `(rec Record) bool` | Evaluates `f` against `rec` in memory using SQL three-valued NULL rules. |
+| `f.MarshalJSON` | `() ([]byte, error)` | Encodes `f` in canonical JSON form (`{}` for the zero filter). |
+
+<div slot="rail">
+
+<CodeTabs title="Request">
+<div slot="cli">
+
+```bash
+xdb ls --uri posts --filter '{
+  "id": { "starts_with": "p-" },
+  "_version": { "gte": 2 },
+  "_updated": { "gt": "2026-12-19T00:00:00Z" }
+}' --order -_updated -o json
+```
+
+</div>
+<div slot="go">
+
+```go
+f, _ := xdb.ParseFilter([]byte(`{
+	"id": {"starts_with": "p-"},
+	"_version": {"gte": 2}
+}`))
+
+rec, _ := st.Get(ctx, "posts/p-1")
+matched := f.Match(rec)
+_ = matched
+
+canonical, _ := f.MarshalJSON()
+_ = canonical
+```
+
+</div>
+</CodeTabs>
+
+```json
+{
+  "$and": [
+    { "_version": { "gte": 2 } },
+    { "id": { "starts_with": "p-" } }
+  ]
+}
+```
+
+</div>
+
+</RefSection>

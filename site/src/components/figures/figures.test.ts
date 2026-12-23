@@ -4,7 +4,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import Anatomy from "./Anatomy.astro";
 import Flow from "./Flow.astro";
 import Sequence from "./Sequence.astro";
-import { grammar, tuple } from "../../figures/parts";
+import { grammar, uri } from "../../figures/parts";
 
 let container: AstroContainer;
 
@@ -40,10 +40,10 @@ describe("Flow", () => {
 describe("Anatomy", () => {
   it("lists each callout and each group in the legend", async () => {
     const html = await container.renderToString(Anatomy, {
-      props: { alt: "a tuple", parts: tuple.parts, groups: tuple.groups },
+      props: { alt: "an xdb URI", parts: uri.parts, groups: uri.groups },
     });
-    const called = tuple.parts.filter((p) => p.label).length;
-    expect(count(html, /<li /g)).toBe(called + (tuple.groups?.length ?? 0));
+    const called = uri.parts.filter((p) => p.label).length;
+    expect(count(html, /<li /g)).toBe(called + (uri.groups?.length ?? 0));
     expect(count(html, /class="an-group/g)).toBe(1);
   });
 

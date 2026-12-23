@@ -43,6 +43,10 @@ const packages = (pkg ?? "")
   .split(",")
   .map((p) => p.trim())
   .filter((p) => p !== "");
+const pkgURL = (p: string) =>
+  p === MODULE || p.startsWith(`${MODULE}/`)
+    ? `https://pkg.go.dev/${p}`
+    : `https://pkg.go.dev/${MODULE}/${p}`;
 ---
 
 {section && <p class="eyebrow">{section}</p>}
@@ -55,7 +59,7 @@ const packages = (pkg ?? "")
   packages.length > 0 && (
     <p class="packages">
       {packages.map((p) => (
-        <a href={`https://pkg.go.dev/${MODULE}/${p}`}>{p}</a>
+        <a href={pkgURL(p)}>{p}</a>
       ))}
     </p>
   )

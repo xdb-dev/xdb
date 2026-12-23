@@ -1,15 +1,10 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="-4 0 36 36">
-  <rect x="-4" width="36" height="36" rx="4" fill="#fbfaf7"/>
-  <g fill="none" stroke="#3f6987" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M4 3H1v6h3m20-6h3v6h-3M4 15H1v6h3m20-6h3v6h-3M4 27H1v6h3m20-6h3v6h-3"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">
+  <rect width="32" height="32" rx="6" fill="#fbfaf7"/>
+  <g fill="#25262c">
+    <path d="M2 4h8l2 2h8l2-2h8l-8 8H10z"/>
+    <path d="M10 20h12l8 8h-8l-2-2h-8l-2 2H2z"/>
   </g>
-  <g fill="#3f6987">
-    <circle cx="8" cy="6" r="2.5"/><circle cx="8" cy="18" r="2.5"/><circle cx="8" cy="30" r="2.5"/>
-  </g>
-  <g fill="#eb5439">
-    <circle cx="14" cy="6" r="2.5"/><circle cx="14" cy="18" r="2.5"/><circle cx="14" cy="30" r="2.5"/>
-  </g>
-  <g fill="#f3b51b">
-    <circle cx="20" cy="6" r="2.5"/><circle cx="20" cy="18" r="2.5"/><circle cx="20" cy="30" r="2.5"/>
-  </g>
+  <rect x="2" y="14" width="8" height="4" fill="#3f6987"/>
+  <rect x="12" y="14" width="8" height="4" fill="#eb5439"/>
+  <rect x="22" y="14" width="8" height="4" fill="#f3b51b"/>
 </svg>

@@ -1,0 +1,201 @@
+---
+title: Errors
+description: Handle structured *xdb.Error values, 10 error codes, 13 Go sentinels, and CLI JSON stderr exit codes.
+tableOfContents: false
+---
+
+import RefSection from "../../../components/docs/RefSection.astro";
+import VerbBadge from "../../../components/docs/VerbBadge.astro";
+import ParamList from "../../../components/docs/ParamList.astro";
+import Param from "../../../components/docs/Param.astro";
+import CodeTabs from "../../../components/docs/CodeTabs.astro";
+
+<RefSection id="error-object">
+
+## Structured Error and CLI exit codes
+
+<VerbBadge verb="ERROR" signature="*xdb.Error / stderr JSON" />
+
+Every failure returned by `Store`, `Tx`, `Collection[T]`, `ParseURI`, `ParseFilter`, `ParseSchemaJSON`, and `ValueOf` is a `*xdb.Error` (or `errors.Join` of `*xdb.Error` values from `SchemaDef.Validate`). On failure, the `xdb` CLI writes nothing to `stdout`, prints one compact JSON line (`*xdb.Error`) to `stderr`, and exits with a deterministic status code.
+
+<ParamList title="xdb.Error fields">
+  <Param name="Code / code" type="ErrorCode" required>Machine-readable error category (`"NOT_FOUND"`, `"CONFLICT"`, `"SCHEMA_VIOLATION"`, ...).</Param>
+  <Param name="Message / message" type="string" required>Problem description. `e.Error()` formats `"xdb [CODE] <uri>: <message>"` (or `"xdb [CODE]: <message>"` when `URI` is empty).</Param>
+  <Param name="URI / uri" type="string">Canonical `xdb://` URI of the offending resource, omitted in JSON when empty.</Param>
+  <Param name="Hint / hint" type="string">Actionable recovery suggestion, omitted in JSON when empty.</Param>
+  <Param name="Err" type="error">Underlying Go sentinel returned by `e.Unwrap()` (omitted from JSON via `json:"-"`).</Param>
+</ParamList>
+
+| Exit code | Meaning |
+| --- | --- |
+| `0` | Command succeeded; output was written to `stdout`. |
+| `1` | Store, validation, schema, filter, version conflict, or runtime failure; single-line JSON printed on `stderr`. |
+| `2` | Invalid CLI command, flag, or argument count; single-line `INVALID_ARGUMENT` JSON printed on `stderr` (or top-level help when invoked with no arguments). |
+
+<div slot="rail">
+
+<CodeTabs title="Request">
+<div slot="cli">
+
+```bash
+xdb patch --uri posts/p-1 --if-version 1 \
+  --json '{"status":"published"}'
+# exits with code 1 and writes one JSON line to stderr
+```
+
+</div>
+<div slot="go">
+
+```go
+_, err := st.Patch(ctx, diff, xdb.IfVersion(1))
+if err != nil {
+	var xe *xdb.Error
+	if errors.As(err, &xe) {
+		fmt.Println(xe.Code, xe.URI, xe.Message)
+	}
+}
+```
+
+</div>
+</CodeTabs>
+
+```json
+{"code":"CONFLICT","message":"stored version does not match 1","uri":"xdb:///posts/p-1"}
+```
+
+</div>
+
+</RefSection>
+
+<RefSection id="error-codes">
+
+## All 10 ErrorCodes
+
+<VerbBadge verb="CODES" signature="xdb.ErrorCode" />
+
+The Go SDK defines 10 `xdb.ErrorCode` constants shared with CLI `stderr` JSON. The CLI adds an internal fallback code `"INTERNAL"` (exit `1`) only when an unexpected OS or I/O failure carries no `xdb.ErrorCode`.
+
+| `ErrorCode` | Go constant | Exit | Meaning |
+| --- | --- | --- | --- |
+| `NOT_FOUND` | `xdb.CodeNotFound` | `1` | The namespace, schema, record, attribute, or edge link does not exist. |
+| `ALREADY_EXISTS` | `xdb.CodeAlreadyExists` | `1` | The resource already exists (for example `xdb schemas create` on an existing schema). |
+| `CONFLICT` | `xdb.CodeConflict` | `1` | `IfVersion` (`--if-version`) does not match the record's stored `_version`. |
+| `UNIQUE_VIOLATION` | `xdb.CodeUniqueViolation` | `1` | A `Unique` field in the schema already holds the supplied value on another record. |
+| `INVALID_ARGUMENT` | `xdb.CodeInvalidArgument` | `1` or `2` | Exit `1` for invalid URIs, JSON payloads, filters, type accessors, or options; exit `2` for malformed CLI flags or arguments. |
+| `SCHEMA_VIOLATION` | `xdb.CodeSchemaViolation` | `1` | Undeclared field in `strict` mode, wrong value `Kind`, missing or unset `Required` field or edge, `Link` on a `single` edge, or bad edge target. |
+| `CROSS_NAMESPACE_TX` | `xdb.CodeCrossNamespaceTx` | `1` | `Store.Tx` or `xdb batch` touched a URI outside the transaction's namespace. |
+| `DESTRUCTIVE_MIGRATION` | `xdb.CodeDestructiveMigration` | `1` | `Store.Apply` (`xdb schema apply`) refused a destructive plan without `AllowDestructive` (`--allow-destructive`). |
+| `UNSUPPORTED` | `xdb.CodeUnsupported` | `1` | The driver or store mode does not support the operation (such as a named namespace on a single-file SQLite store, nested transactions, or a missing optional capability). |
+| `NOT_IMPLEMENTED` | `xdb.CodeNotImplemented` | `1` | The operation is not implemented yet. |
+
+<div slot="rail">
+
+<CodeTabs title="Request">
+<div slot="cli">
+
+```bash
+xdb describe errors -o json
+```
+
+</div>
+<div slot="go">
+
+```go
+err := st.Apply(ctx, plan)
+if err != nil {
+	var xe *xdb.Error
+	if errors.As(err, &xe) {
+		switch xe.Code {
+		case xdb.CodeDestructiveMigration:
+			fmt.Println("hint:", xe.Hint)
+		case xdb.CodeSchemaViolation:
+			fmt.Println("invalid schema write:", xe.Message)
+		}
+	}
+}
+```
+
+</div>
+</CodeTabs>
+
+```json
+{"code":"DESTRUCTIVE_MIGRATION","message":"plan has destructive changes: drop field legacy_slug and its data","hint":"review the plan with xdb schema diff, then rerun with --allow-destructive"}
+```
+
+</div>
+
+</RefSection>
+
+<RefSection id="sentinels">
+
+## All 13 sentinel errors
+
+<VerbBadge verb="SENTINELS" signature="errors.Is(err, xdb.Err...)" />
+
+Match errors in Go with `errors.Is` for control flow and `errors.As` when you need `Code`, `URI`, `Message`, or `Hint`. Four sentinels (`ErrInvalidArgument`, `ErrInvalidURI`, `ErrInvalidFilter`, and `ErrTypeMismatch`) share `CodeInvalidArgument` so callers can branch specifically in Go while keeping wire error codes compact. `ValueOf` errors wrap both `ErrInvalidArgument` and `ErrTypeMismatch`.
+
+| Sentinel | `ErrorCode` | `.Error()` string |
+| --- | --- | --- |
+| `xdb.ErrNotFound` | `CodeNotFound` | `"xdb: not found"` |
+| `xdb.ErrAlreadyExists` | `CodeAlreadyExists` | `"xdb: already exists"` |
+| `xdb.ErrConflict` | `CodeConflict` | `"xdb: version conflict"` |
+| `xdb.ErrUniqueViolation` | `CodeUniqueViolation` | `"xdb: unique constraint violation"` |
+| `xdb.ErrInvalidArgument` | `CodeInvalidArgument` | `"xdb: invalid argument"` |
+| `xdb.ErrSchemaViolation` | `CodeSchemaViolation` | `"xdb: schema violation"` |
+| `xdb.ErrInvalidURI` | `CodeInvalidArgument` | `"xdb: invalid URI"` |
+| `xdb.ErrInvalidFilter` | `CodeInvalidArgument` | `"xdb: invalid filter"` |
+| `xdb.ErrTypeMismatch` | `CodeInvalidArgument` | `"xdb: type mismatch"` |
+| `xdb.ErrCrossNamespaceTx` | `CodeCrossNamespaceTx` | `"xdb: transaction cannot span multiple namespaces"` |
+| `xdb.ErrDestructiveMigration` | `CodeDestructiveMigration` | `"xdb: migration plan contains destructive changes"` |
+| `xdb.ErrUnsupported` | `CodeUnsupported` | `"xdb: operation not supported by driver"` |
+| `xdb.ErrNotImplemented` | `CodeNotImplemented` | `"xdb: not implemented"` |
+
+<div slot="rail">
+
+<CodeTabs title="Request">
+<div slot="cli">
+
+```bash
+if ! err_json=$(xdb get --uri posts/missing 2>&1 >/dev/null); then
+  printf '%s\n' "$err_json" | jq -r '.code'
+fi
+```
+
+</div>
+<div slot="go">
+
+```go
+for {
+	rec, err := st.Get(ctx, "posts/p-1")
+	if errors.Is(err, xdb.ErrNotFound) {
+		break
+	}
+	if err != nil {
+		return err
+	}
+
+	diff, err := xdb.NewRecord("posts/p-1",
+		xdb.Attr("status", "published"),
+	)
+	if err != nil {
+		return err
+	}
+
+	_, err = st.Patch(ctx, diff, xdb.IfVersion(rec.Version()))
+	if errors.Is(err, xdb.ErrConflict) {
+		continue // another writer incremented _version; re-read and retry
+	}
+	return err
+}
+```
+
+</div>
+</CodeTabs>
+
+```json
+{"code":"NOT_FOUND","message":"record not found","uri":"xdb:///posts/missing"}
+```
+
+</div>
+
+</RefSection>

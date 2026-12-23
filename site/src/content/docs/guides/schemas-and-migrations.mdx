@@ -1,0 +1,308 @@
+---
+title: Schemas and migrations
+description: Declare strict and KV schemas, preview declarative diffs, and apply safe or destructive SQL migrations.
+package: driver/sqlite, driver/postgres
+read_when:
+  - You design schemas for a namespace
+  - You evolve fields, indexes, or edges with declarative JSON files or Go definitions
+  - A migration stops with DESTRUCTIVE_MIGRATION
+---
+
+import CodeTabs from "../../../components/docs/CodeTabs.astro";
+import Nesting from "../../../components/figures/Nesting.astro";
+import Pipe from "../../../components/figures/Pipe.astro";
+
+In this guide, you organize schemas inside a namespace, declare strict and KV schemas, define typed fields and edges, preview SQL migration diffs, rename columns safely, and gate destructive schema changes.
+
+Go examples omit error checks for brevity; see the [Errors reference](../reference/errors.mdx) for error handling patterns.
+
+<Nesting
+  alt="Nested boxes: a namespace contains a schema, which contains a record with typed attributes and single edges."
+  caption="resource hierarchy"
+  layers={[
+    { kind: "namespace", name: "billing", hue: "ns", note: "billing.db or PG database" },
+    { kind: "schema", name: "invoices", hue: "schema", note: "strict | kv" },
+    { kind: "record", name: "inv-42", hue: "id" },
+  ]}
+  rows={[
+    [["customer", "attr"], ["  =  ", "muted"], ['"c-1"', "val"]],
+    [["status", "attr"], ["  =  ", "muted"], ['"open"', "val"]],
+    [["total", "attr"], ["  =  ", "muted"], ["4500", "val"]],
+  ]}
+  foot="one database per namespace, one SQL table per schema"
+/>
+
+## 1. Choose a namespace and schema mode
+
+Every resource has an `xdb://` URI. Omitting the namespace selects the default namespace (`""`, stored as `main.db` on SQLite and `main` on Postgres):
+
+| Resource | Default namespace | Named namespace |
+| --- | --- | --- |
+| Namespace | *(default)* | `xdb://billing` |
+| Schema | `posts` or `xdb:///posts` | `xdb://billing/invoices` |
+| Record | `posts/p-1` or `xdb:///posts/p-1` | `xdb://billing/invoices/inv-42` |
+| Attribute | `posts/p-1#title` | `xdb://billing/invoices/inv-42#total` |
+
+Schema, field, and edge names must match `[a-z][a-z0-9_]*` with at most 63 bytes so every name maps directly to an unprefixed SQL identifier. The `_` prefix is reserved for system columns and tables (`_version`, `_updated`, `_xdb_schemas`, `_xdb_events`), `id` is reserved for the primary key column, and the `_edges` suffix is reserved for edge tables. See the [URIs reference](../reference/uris.mdx) and [Namespaces](../../../../../docs/concepts/namespaces.md).
+
+Pick `strict` mode (default) or `kv` mode based on how the SQL table stores attributes:
+
+| Schema mode | Fields and edges | Attributes | SQL table layout |
+| --- | --- | --- | --- |
+| `strict` (`xdb.ModeStrict`, default) | Declared fields, `single` edges, and `many` edges | Undeclared attributes rejected with `SCHEMA_VIOLATION` | Typed column table `<schema>` (`id`, fields, `<edge>_id`, `_version`, `_updated`) plus `<schema>_edges` for `many` edges |
+| `kv` (`xdb.ModeKV`) | `many` edges only (`Validate` rejects declared `fields` and `single` edges) | Arbitrary attributes (including dotted keys like `ui.theme`) stored with their value kind | Per-schema KV table `<schema>` (`id`, `attr`, `value`, `_version`, `_updated`) plus `<schema>_edges` for `many` edges |
+
+<CodeTabs title="Create and inspect strict and KV schemas">
+<div slot="cli">
+
+```bash
+xdb schemas create --uri users --json '{
+  "fields": {
+    "email": { "type": "string", "required": true, "unique": true },
+    "name":  { "type": "string", "required": true }
+  }
+}'
+xdb schemas create --uri prefs --mode kv
+
+xdb schemas ls
+xdb schemas get --uri users
+xdb schemas rm --uri prefs
+```
+
+</div>
+<div slot="go">
+
+```go
+_ = st.Define(ctx, xdb.Schema("users",
+	xdb.Field("email", xdb.String, xdb.Required, xdb.Unique),
+	xdb.Field("name", xdb.String, xdb.Required),
+))
+_ = st.Define(ctx, xdb.Schema("prefs", xdb.ModeKV))
+
+schemas, _ := st.ListSchemas(ctx, "")
+usersDef, _ := st.GetSchema(ctx, "users")
+_ = st.DeleteSchema(ctx, "prefs")
+_, _ = schemas, usersDef
+```
+
+</div>
+</CodeTabs>
+
+## 2. Declare fields and edges
+
+Keep declarative schema definitions in `schemas/*.json` files or `xdb.Schema` values in Go so every environment converges on the same state.
+
+<CodeTabs title="Declare the tags and posts schemas">
+<div slot="cli">
+
+```bash
+mkdir -p schemas
+
+cat <<'EOF' > schemas/users.json
+{
+  "name": "users",
+  "fields": {
+    "email": { "type": "string", "required": true, "unique": true },
+    "name":  { "type": "string", "required": true }
+  }
+}
+EOF
+
+cat <<'EOF' > schemas/tags.json
+{
+  "name": "tags",
+  "fields": {
+    "label": { "type": "string", "required": true }
+  }
+}
+EOF
+
+cat <<'EOF' > schemas/posts.json
+{
+  "name": "posts",
+  "mode": "strict",
+  "description": "Published articles and drafts",
+  "fields": {
+    "title":  { "type": "string", "required": true },
+    "status": { "type": "string", "indexed": true, "default": "draft" },
+    "views":  { "type": "int", "default": 0 },
+    "meta":   { "type": "json" }
+  },
+  "edges": {
+    "author":   { "target": "users", "cardinality": "single", "required": true },
+    "tags":     { "target": "tags", "cardinality": "many" },
+    "mentions": { "target": "*" }
+  }
+}
+EOF
+```
+
+</div>
+<div slot="go">
+
+```go
+users := xdb.Schema("users",
+	xdb.Field("email", xdb.String, xdb.Required, xdb.Unique),
+	xdb.Field("name", xdb.String, xdb.Required),
+)
+
+tags := xdb.Schema("tags",
+	xdb.Field("label", xdb.String, xdb.Required),
+)
+
+posts := xdb.Schema("posts",
+	xdb.ModeStrict,
+	xdb.Description("Published articles and drafts"),
+	xdb.Field("title", xdb.String, xdb.Required),
+	xdb.Field("status", xdb.String, xdb.Indexed, xdb.Default(xdb.StringVal("draft"))),
+	xdb.Field("views", xdb.Int, xdb.Default(xdb.IntVal(0))),
+	xdb.Field("meta", xdb.JSON),
+	xdb.Edge("author", "users", xdb.Single, xdb.Required),
+	xdb.Edge("tags", "tags", xdb.Many),
+	xdb.Edge("mentions", "*"),
+)
+```
+
+</div>
+</CodeTabs>
+
+Field types are `string`, `int`, `float`, `bool`, `bytes`, `time`, and `json`. Field options control validation and indexing:
+
+- `required` / `xdb.Required`: rejects `put` when missing or `null` after defaults, and prevents `patch` or `rm` from unsetting the field.
+- `indexed` / `xdb.Indexed`: creates a SQL index on the column for filtering and sorting.
+- `unique` / `xdb.Unique`: creates a unique SQL index and rejects duplicates with `UNIQUE_VIOLATION`.
+- `default` / `xdb.Default`: fills a default value matching `type` when `put` omits the field or passes `null`.
+- `renamed_from` / `xdb.RenamedFrom`: instructs the migration planner to rename an existing column instead of dropping and recreating it.
+- `description` / `xdb.Description`: attaches documentation visible in `xdb describe --uri <schema>`.
+
+See the [Schemas reference](../reference/schemas.mdx) and [Types](../../../../../docs/concepts/types.md) for wire encodings and SQL column types.
+
+## 3. Preview and apply a migration plan
+
+Compare your desired definitions against the live `_xdb_schemas` catalog to inspect semantic steps and generated SQL before applying the transaction. All schemas in one plan belong to a single namespace (`""` by default, or `--ns billing` / `"billing/invoices"`).
+
+<Pipe
+  alt="Declarative JSON files in schemas/ feed xdb schema diff to preview SQL and write a migration file, then xdb schema apply executes the DDL."
+  caption="declarative schema workflow"
+  steps={[
+    { line: ["schemas/*.json"] },
+    { line: ["xdb schema diff --dir schemas/ --name add_posts"], accent: true },
+    { line: ["xdb schema apply --dir schemas/"] },
+  ]}
+  joints={["compare against _xdb_schemas", "execute DDL atomically"]}
+/>
+
+<CodeTabs title="Diff, dry-run, and apply schemas">
+<div slot="cli">
+
+```bash
+xdb schema diff --dir schemas/ --name init_blog --out migrations
+xdb schema apply --dir schemas/ --dry-run
+xdb schema apply --dir schemas/
+```
+
+</div>
+<div slot="go">
+
+```go
+plan, _ := st.Plan(ctx, "", users, tags, posts)
+for c := range plan.Changes() {
+	fmt.Println(c.Kind(), c.Detail(), c.Destructive())
+}
+for _, stmt := range plan.SQL() {
+	fmt.Println(stmt)
+}
+
+_ = st.Apply(ctx, plan, xdb.DryRun)
+_ = st.Apply(ctx, plan)
+```
+
+</div>
+</CodeTabs>
+
+## 4. Rename columns and evolve schemas safely
+
+XDB classifies additive and data-preserving steps as safe and applies them by default:
+
+- Creating a new schema
+- Adding an optional field, or a `required` field with a `default`
+- Adding a non-unique index or dropping an index
+- Adding an optional edge
+- Relaxing `required` to optional, or updating `default` or `description`
+- Renaming a field of the same type with `renamed_from`
+
+To rename `views` to `view_count` without losing column values, declare `renamed_from` on the new field, apply the plan, and then remove `renamed_from` once every environment has migrated.
+
+<CodeTabs title="Rename views to view_count in place">
+<div slot="cli">
+
+```bash
+# In schemas/posts.json, replace "views" with:
+# "view_count": { "type": "int", "default": 0, "renamed_from": "views" }
+
+xdb schema diff --dir schemas/
+xdb schema apply --dir schemas/
+```
+
+</div>
+<div slot="go">
+
+```go
+postsRenamed := xdb.Schema("posts",
+	xdb.Field("title", xdb.String, xdb.Required),
+	xdb.Field("status", xdb.String, xdb.Indexed, xdb.Default(xdb.StringVal("draft"))),
+	xdb.Field("view_count", xdb.Int, xdb.Default(xdb.IntVal(0)), xdb.RenamedFrom("views")),
+	xdb.Field("meta", xdb.JSON),
+	xdb.Edge("author", "users", xdb.Single, xdb.Required),
+	xdb.Edge("tags", "tags", xdb.Many),
+	xdb.Edge("mentions", "*"),
+)
+
+renamePlan, _ := st.Plan(ctx, "", users, tags, postsRenamed)
+_ = st.Apply(ctx, renamePlan)
+```
+
+</div>
+</CodeTabs>
+
+## 5. Gate destructive migrations
+
+Changes that drop data or can fail against existing rows are marked destructive:
+
+- Removing a schema from the plan (`drop_schema`)
+- Removing a field or edge (`drop_field`, `drop_edge`)
+- Changing a field `type` or schema `mode`
+- Adding a `required` field without a `default`, or adding a `required` `single` edge
+- Adding a `unique` index to an existing schema
+- Changing an edge `target` or `cardinality`
+
+Without an explicit override, applying a destructive plan stops with `DESTRUCTIVE_MIGRATION` (`xdb.ErrDestructiveMigration`):
+
+```json
+{"code":"DESTRUCTIVE_MIGRATION","message":"plan has destructive changes: drop field view_count and its data","hint":"review the plan with xdb schema diff, then rerun with --allow-destructive"}
+```
+
+Review the plan output, then pass `--allow-destructive` or `xdb.AllowDestructive` to execute the DDL.
+
+<CodeTabs title="Permit a destructive migration">
+<div slot="cli">
+
+```bash
+xdb schema diff --dir schemas/
+xdb schema apply --dir schemas/ --allow-destructive
+```
+
+</div>
+<div slot="go">
+
+```go
+dropPlan, _ := st.Plan(ctx, "", users, tags, posts)
+if dropPlan.HasDestructive() {
+	_ = st.Apply(ctx, dropPlan, xdb.AllowDestructive)
+}
+```
+
+</div>
+</CodeTabs>
+
+See the [Migrations reference](../reference/migrations.mdx), [Schemas](../../../../../docs/concepts/schemas.md), and [Migrations](../../../../../docs/concepts/migrations.md) for full diff classifications and SQLite table rebuild rules.

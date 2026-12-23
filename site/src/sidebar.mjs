@@ -1,22 +1,34 @@
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 
 // Starlight can generate a group only from src/content/docs. The guides
-// are there, in an order that the list below sets. The concept pages are
-// in /docs/concepts, so this file builds their group.
+// and reference pages are there, in an order that the lists below set.
+// The architecture pages are in /docs/concepts, so this file builds their group.
 //
-// The concept index, docs/concepts/README.md, has one H2 per topic and a
-// list of links under it. The Concepts group follows the index: one
+// The architecture index, docs/concepts/README.md, has one H2 per topic and a
+// list of links under it. The Architecture group follows the index: one
 // subgroup per H2, with the pages in the order of its list. A page that
 // the index does not list goes to the "More" subgroup, so each page gets
 // an entry.
 
 const GUIDES = [
-  "define-a-schema",
-  "import-types",
-  "read-and-write",
-  "choose-a-backend",
+  "schemas-and-migrations",
+  "records-and-kv",
+  "edges-and-graph",
+  "watch-and-events",
+  "sqlite-postgres-and-ejecting",
   "use-with-agents",
   "embed-in-go",
+];
+
+const REFERENCE = [
+  "uris",
+  "schemas",
+  "records",
+  "edges",
+  "filters",
+  "migrations",
+  "watch",
+  "errors",
 ];
 
 const CONCEPTS = new URL("../../docs/concepts/", import.meta.url);
@@ -30,6 +42,19 @@ function guides() {
   return onDisk
     .sort((a, b) => rank(a) - rank(b) || a.localeCompare(b))
     .map((name) => ({ slug: `docs/guides/${name}` }));
+}
+
+function reference() {
+  const dir = new URL("content/docs/reference/", import.meta.url);
+  if (!existsSync(dir)) return [];
+  const onDisk = readdirSync(dir)
+    .filter((f) => /\.mdx?$/.test(f) && !/^index\./.test(f))
+    .map((f) => f.replace(/\.mdx?$/, ""))
+    .sort();
+  const rank = (name) => REFERENCE.indexOf(name) + 1 || Infinity;
+  return onDisk
+    .sort((a, b) => rank(a) - rank(b) || a.localeCompare(b))
+    .map((name) => ({ slug: `docs/reference/${name}` }));
 }
 
 function conceptGroups() {
@@ -71,18 +96,22 @@ export const sidebar = [
   { label: "Overview", slug: "docs" },
   { label: "Get started", slug: "docs/start" },
   { label: "Guides", items: guides() },
+  { label: "Reference", items: reference() },
   {
-    label: "Concepts",
+    label: "Architecture",
     collapsed: true,
-    items: [{ label: "All concepts", slug: "docs/concepts" }, ...conceptGroups()],
+    items: [
+      { label: "All architecture docs", slug: "docs/concepts" },
+      ...conceptGroups(),
+    ],
   },
   {
-    label: "CLI reference",
-    link: "https://github.com/xdb-dev/xdb/blob/main/cmd/xdb/cli/CONTEXT.md",
+    label: "GitHub",
+    link: "https://github.com/xdb-dev/xdb",
     attrs: { target: "_blank" },
   },
   {
-    label: "Go API",
+    label: "Go API (pkg.go.dev)",
     link: "https://pkg.go.dev/github.com/xdb-dev/xdb",
     attrs: { target: "_blank" },
   },

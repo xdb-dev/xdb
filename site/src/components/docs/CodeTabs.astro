@@ -1,0 +1,107 @@
+---
+interface Props {
+  title?: string;
+}
+
+const { title = "" } = Astro.props;
+---
+
+<div class="xdb-code-tabs not-content">
+  <div class="xdb-code-tabs-head">
+    <span class="xdb-code-tabs-title">{title}</span>
+    <div class="xdb-code-tabs-switch" role="group" aria-label="Code surface">
+      <button
+        type="button"
+        class="xdb-code-tab active"
+        data-xdb-surf="cli"
+        aria-pressed="true"
+      >
+        CLI
+      </button>
+      <button
+        type="button"
+        class="xdb-code-tab"
+        data-xdb-surf="go"
+        aria-pressed="false"
+      >
+        Go
+      </button>
+    </div>
+  </div>
+  <div class="xdb-code-pane" data-pane="cli">
+    <slot name="cli" />
+  </div>
+  <div class="xdb-code-pane" data-pane="go">
+    <slot name="go" />
+  </div>
+</div>
+
+<style>
+  .xdb-code-tabs {
+    background: #181a20;
+    border: 1px solid #2b2f3a;
+    border-radius: 8px;
+    overflow: hidden;
+  }
+
+  .xdb-code-tabs-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    padding: 0.42rem 0.65rem 0.42rem 0.9rem;
+    background: #21242d;
+    border-bottom: 1px solid #2b2f3a;
+  }
+
+  .xdb-code-tabs-title {
+    font-family: var(--mono);
+    font-size: 0.73rem;
+    font-weight: 500;
+    letter-spacing: 0.02em;
+    color: #9aa2b2;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .xdb-code-tabs-switch {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding: 2px;
+    background: #15171d;
+    border: 1px solid #2b2f3a;
+    border-radius: 6px;
+    flex-shrink: 0;
+  }
+
+  .xdb-code-tab {
+    font-family: var(--mono);
+    font-size: 0.7rem;
+    font-weight: 600;
+    line-height: 1;
+    padding: 0.28rem 0.56rem;
+    border: 0;
+    border-radius: 4px;
+    background: transparent;
+    color: #8b93a5;
+    cursor: pointer;
+    transition: background-color 0.12s ease, color 0.12s ease;
+  }
+
+  .xdb-code-tab:hover {
+    color: #e6edf3;
+  }
+
+  :global(html:not([data-xdb-surface="go"])) .xdb-code-tab[data-xdb-surf="cli"],
+  :global(html[data-xdb-surface="go"]) .xdb-code-tab[data-xdb-surf="go"] {
+    background: var(--accent);
+    color: #ffffff;
+  }
+
+  .xdb-code-pane {
+    min-width: 0;
+  }
+</style>

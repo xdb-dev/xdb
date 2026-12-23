@@ -14,27 +14,27 @@
     position: relative;
     width: 1200px;
     height: 630px;
-    padding: 72px 76px;
+    padding: 68px 76px;
     background: var(--bg);
     display: flex;
     flex-direction: column;
     justify-content: space-between;
     overflow: hidden;
   }
-  .eyebrow { font-size: 17px; letter-spacing: .18em; margin: 0 0 26px; }
+  .eyebrow { font-size: 17px; letter-spacing: .18em; margin: 0 0 24px; }
   .card h1 {
-    font-size: 92px;
-    line-height: 1.0;
+    font-size: 74px;
+    line-height: 1.04;
     font-weight: 600;
     letter-spacing: -.035em;
   }
-  .card .lede { font-size: 27px; max-width: none; margin-top: 44px; }
+  .card .lede { font-size: 25px; max-width: none; margin-top: 34px; }
   .uri {
     font-family: var(--mono);
-    font-size: 29px;
+    font-size: 31px;
     font-weight: 500;
     letter-spacing: -.01em;
-    padding: 26px 30px;
+    padding: 24px 30px;
     align-self: flex-start;
     border: 2px solid var(--accent);
     background: #e8ecfb;
@@ -46,7 +46,7 @@
     justify-content: space-between;
     font-size: 23px;
   }
-  .foot img { display: block; width: 180px; height: 54px; }
+  .foot img { display: block; width: auto; height: 54px; }
   .foot span { font-family: var(--mono); font-size: 20px; color: var(--muted); }
 </style>
 </head>
@@ -54,16 +54,16 @@
 <div class="card">
   <div>
     <p class="eyebrow">EASY FOR HUMANS · EXACT FOR AGENTS</p>
-    <h1>Think in tuples.<br><span class="underlined">Storage is a detail.</span></h1>
-    <p class="lede">Tuples in memory, files, Redis, or SQLite.</p>
+    <h1>One schema, one grammar.<br><span class="underlined">Any database underneath.</span></h1>
+    <p class="lede">Typed records, key-value prefs, and graph edges on SQLite or Postgres.</p>
   </div>
 
   <div class="uri">
-    <span class="dim">xdb://</span><span class="p-ns">com.example</span><span class="dim">/</span><span class="p-schema">posts</span><span class="dim">/</span><span class="p-id">p-1</span><span class="dim">#</span><span class="p-attr">author.name</span> <span class="dim">=</span> <span class="p-val">"Ada"</span>
+    <span class="dim">xdb://</span><span class="p-ns">billing</span><span class="dim">/</span><span class="p-schema">posts</span><span class="dim">/</span><span class="p-id">p-1</span><span class="dim">#</span><span class="p-attr">title</span>
   </div>
 
   <div class="foot">
-    <img src="logo.svg" alt="xdb" width="180" height="54">
+    <img src="logo.svg" alt="xdb" width="120" height="54">
     <span>go install github.com/xdb-dev/xdb/cmd/xdb@latest</span>
   </div>
 </div>

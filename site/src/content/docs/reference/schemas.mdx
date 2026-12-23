@@ -1,0 +1,330 @@
+---
+title: Schemas
+description: Declare fields, value types, modes, and edges, and manage schemas in a store.
+tableOfContents: false
+---
+
+import RefSection from "../../../components/docs/RefSection.astro";
+import VerbBadge from "../../../components/docs/VerbBadge.astro";
+import ParamList from "../../../components/docs/ParamList.astro";
+import Param from "../../../components/docs/Param.astro";
+import CodeTabs from "../../../components/docs/CodeTabs.astro";
+
+<RefSection id="schema-object">
+
+## The Schema object
+
+<VerbBadge verb="SCHEMA" signature="xdb.SchemaDef / schemas/*.json" />
+
+A `SchemaDef` describes a collection's validation mode, typed fields, and outgoing edges. Schema, field, and edge names must match `[a-z][a-z0-9_]*` with at most 63 bytes. Names starting with `_` are reserved for system columns and tables, `id` is reserved for the primary key, and schema names ending in `_edges` are reserved for edge tables.
+
+<ParamList title="Schema fields">
+  <Param name="name" type="string" required>Schema path (`"posts"` or `"billing/invoices"`). Inferred from `--uri` in `xdb schemas create`.</Param>
+  <Param name="mode" type="Mode" defaultVal='"strict"'>`"strict"` (`xdb.ModeStrict`) creates a typed column table `<schema>` and rejects undeclared attributes. `"kv"` (`xdb.ModeKV`) creates a per-schema key-value table `<schema>` (`id, attr, value, _version, _updated`) for arbitrary attributes and rejects declared `fields` and `single` edges.</Param>
+  <Param name="description" type="string">Human- and agent-readable documentation (`xdb.Description("...")`).</Param>
+  <Param name="revision" type="int64">Catalog revision stamped by the store.</Param>
+  <Param name="fields" type="map[string]FieldDef">Declared typed attributes (`xdb.Field(name, kind, opts...)`). Allowed only in `"strict"` mode.</Param>
+  <Param name="edges" type="map[string]EdgeDef">Declared directed relationships (`xdb.Edge(name, target, opts...)`).</Param>
+</ParamList>
+
+<ParamList title="Field definition (fields.<name>)">
+  <Param name="type" type="Kind" required>One of `"string"` (`xdb.String`), `"int"` (`xdb.Int`), `"float"` (`xdb.Float`), `"bool"` (`xdb.Bool`), `"bytes"` (`xdb.Bytes`, base64), `"time"` (`xdb.Time`, RFC 3339 UTC), or `"json"` (`xdb.JSON`).</Param>
+  <Param name="required" type="bool" defaultVal="false">`xdb.Required`. Rejects `Put` when omitted or `null`, and rejects `Patch` or `DeleteField` unsetting the field.</Param>
+  <Param name="indexed" type="bool" defaultVal="false">`xdb.Indexed`. Creates a SQL index on the column.</Param>
+  <Param name="unique" type="bool" defaultVal="false">`xdb.Unique`. Enforces uniqueness across the schema and implies `indexed: true`.</Param>
+  <Param name="default" type="Value">`xdb.Default(val)`. Filled during `Put` when the attribute is omitted or `null`.</Param>
+  <Param name="renamed_from" type="string">`xdb.RenamedFrom("old")`. Hints to [Plan](migrations.mdx#renamed-from) to rename an existing column of the same kind.</Param>
+  <Param name="description" type="string">`xdb.Description("...")`.</Param>
+</ParamList>
+
+<ParamList title="Edge definition (edges.<name>)">
+  <Param name="target" type="string" required>Target schema name in the same namespace (`"users"`) or `"*"` for polymorphic targets (`many` edges only).</Param>
+  <Param name="cardinality" type="Cardinality" defaultVal='"many"'>`"many"` (`xdb.Many`, stored in `<schema>_edges`) or `"single"` (`xdb.Single`, stored as `<edge>_id` on a `"strict"` table).</Param>
+  <Param name="required" type="bool" defaultVal="false">`xdb.Required` (`single` edges only). Rejects `Put` when omitted or `null`.</Param>
+  <Param name="description" type="string">`xdb.Description("...")`.</Param>
+</ParamList>
+
+<div slot="rail">
+
+<CodeTabs title="Request">
+<div slot="cli">
+
+```bash
+xdb describe schema -o json
+```
+
+</div>
+<div slot="go">
+
+```go
+posts := xdb.Schema("posts",
+	xdb.ModeStrict,
+	xdb.Description("Published articles"),
+	xdb.Field("slug", xdb.String, xdb.Required, xdb.Unique),
+	xdb.Field("title", xdb.String, xdb.Required),
+	xdb.Field("status", xdb.String,
+		xdb.Indexed,
+		xdb.Default(xdb.StringVal("draft")),
+	),
+	xdb.Field("views", xdb.Int),
+	xdb.Edge("author", "users", xdb.Single, xdb.Required),
+	xdb.Edge("tags", "tags", xdb.Many),
+)
+_ = posts.Validate()
+```
+
+</div>
+</CodeTabs>
+
+```json
+{
+  "name": "posts",
+  "mode": "strict",
+  "description": "Published articles",
+  "revision": 1,
+  "fields": {
+    "slug": { "type": "string", "required": true, "indexed": true, "unique": true },
+    "status": { "type": "string", "indexed": true, "default": "draft" },
+    "title": { "type": "string", "required": true },
+    "views": { "type": "int" }
+  },
+  "edges": {
+    "author": { "target": "users", "cardinality": "single", "required": true },
+    "tags": { "target": "tags", "cardinality": "many" }
+  }
+}
+```
+
+</div>
+
+</RefSection>
+
+<RefSection id="define">
+
+## Define or create a schema
+
+<VerbBadge verb="DEFINE" signature="xdb schemas create --uri <schema>" />
+
+In Go, `Store.Define` plans and applies additive changes for one `SchemaDef` in its namespace without touching sibling schemas, returning `ErrDestructiveMigration` if any step is destructive. In the CLI, `xdb schemas create` creates a new schema and fails with `ALREADY_EXISTS` if it already exists; use [`xdb schema apply`](migrations.mdx#apply) to evolve existing schemas.
+
+<ParamList title="Parameters">
+  <Param name="--uri / def" type="URI | SchemaDef" required>Schema URI (`posts` or `xdb://billing/invoices`) in the CLI, or a `SchemaDef` value in Go.</Param>
+  <Param name="--mode" type="string" defaultVal='"strict"'>Schema mode (`strict` or `kv`). Overrides `mode` in the JSON payload when set.</Param>
+  <Param name="--json / --file / -" type="JSON">Optional JSON object declaring `description`, `fields`, and `edges`.</Param>
+</ParamList>
+
+<div slot="rail">
+
+<CodeTabs title="Request">
+<div slot="cli">
+
+```bash
+xdb schemas create --uri posts --json '{
+  "fields": {
+    "title":  { "type": "string", "required": true },
+    "status": { "type": "string", "indexed": true, "default": "draft" }
+  }
+}' -o json
+```
+
+</div>
+<div slot="go">
+
+```go
+def := xdb.Schema("posts",
+	xdb.Field("title", xdb.String, xdb.Required),
+	xdb.Field("status", xdb.String,
+		xdb.Indexed,
+		xdb.Default(xdb.StringVal("draft")),
+	),
+)
+_ = st.Define(ctx, def)
+```
+
+</div>
+</CodeTabs>
+
+```json
+{
+  "name": "posts",
+  "mode": "strict",
+  "revision": 1,
+  "fields": {
+    "status": {
+      "type": "string",
+      "indexed": true,
+      "default": "draft"
+    },
+    "title": {
+      "type": "string",
+      "required": true
+    }
+  }
+}
+```
+
+</div>
+
+</RefSection>
+
+<RefSection id="get-schema">
+
+## Get a schema
+
+<VerbBadge verb="GET" signature="xdb schemas get --uri <schema>" />
+
+`GetSchema` fetches one stored `SchemaDef` by schema URI. `xdb describe --uri <schema>` prints the same live definition. Returns `ErrNotFound` when the schema does not exist.
+
+<ParamList title="Parameters">
+  <Param name="uri / --uri" type="string" required>Schema URI (`posts` or `xdb://billing/invoices`), or a single positional argument in the CLI.</Param>
+</ParamList>
+
+<div slot="rail">
+
+<CodeTabs title="Request">
+<div slot="cli">
+
+```bash
+xdb schemas get --uri posts -o json
+```
+
+</div>
+<div slot="go">
+
+```go
+def, _ := st.GetSchema(ctx, "posts")
+
+titleField, _ := def.Field("title")
+_ = titleField.Kind()     // xdb.String
+_ = titleField.Required() // true
+```
+
+</div>
+</CodeTabs>
+
+```json
+{
+  "name": "posts",
+  "mode": "strict",
+  "revision": 1,
+  "fields": {
+    "status": {
+      "type": "string",
+      "indexed": true,
+      "default": "draft"
+    },
+    "title": {
+      "type": "string",
+      "required": true
+    }
+  }
+}
+```
+
+</div>
+
+</RefSection>
+
+<RefSection id="list-schemas">
+
+## List schemas and namespaces
+
+<VerbBadge verb="LIST" signature="xdb schemas ls [--ns <ns>]" />
+
+`ListSchemas` returns every `SchemaDef` in a namespace (`""` for the default namespace). `ListNamespaces` (`xdb namespaces ls` or `xdb ls` with no URI) returns all known namespace names in sorted order.
+
+<ParamList title="Parameters">
+  <Param name="ns / --ns" type="string" defaultVal='""'>Namespace name (`billing`) or namespace URI (`xdb://billing`). Omit to list the default namespace.</Param>
+</ParamList>
+
+<div slot="rail">
+
+<CodeTabs title="Request">
+<div slot="cli">
+
+```bash
+xdb schemas ls --ns billing -o json
+
+# List all namespaces in the store
+xdb namespaces ls -o json
+```
+
+</div>
+<div slot="go">
+
+```go
+defs, _ := st.ListSchemas(ctx, "billing")
+for _, d := range defs {
+	_ = d.URI().String()
+}
+
+nss, _ := st.ListNamespaces(ctx)
+_ = nss
+```
+
+</div>
+</CodeTabs>
+
+```json
+{
+  "items": [
+    {
+      "name": "billing/invoices",
+      "mode": "strict",
+      "revision": 1,
+      "fields": {
+        "amount_cents": {
+          "type": "int",
+          "required": true
+        }
+      }
+    }
+  ]
+}
+```
+
+</div>
+
+</RefSection>
+
+<RefSection id="delete-schema">
+
+## Delete a schema
+
+<VerbBadge verb="DELETE" signature="xdb schemas rm --uri <schema>" />
+
+`DeleteSchema` drops a schema, its underlying SQL table and edge table, and all stored records. Returns `ErrNotFound` when the schema does not exist.
+
+<ParamList title="Parameters">
+  <Param name="uri / --uri" type="string" required>Schema URI (`posts` or `xdb://billing/invoices`), or a single positional argument in the CLI.</Param>
+</ParamList>
+
+<div slot="rail">
+
+<CodeTabs title="Request">
+<div slot="cli">
+
+```bash
+xdb schemas rm --uri posts -o json
+```
+
+</div>
+<div slot="go">
+
+```go
+_ = st.DeleteSchema(ctx, "posts")
+```
+
+</div>
+</CodeTabs>
+
+```json
+{
+  "uri": "xdb:///posts",
+  "deleted": true
+}
+```
+
+</div>
+
+</RefSection>

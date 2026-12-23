@@ -49,15 +49,13 @@ header.top {
   border-bottom: 1px solid var(--line);
 }
 header.top nav { display: flex; align-items: center; justify-content: space-between; gap: 16px; height: 60px; }
-header.top .logo { font-weight: 700; font-size: 20px; letter-spacing: -.02em; text-decoration: none; display: flex; align-items: center; gap: 10px; flex-shrink: 0; }
-header.top .logo img { display: block; width: 100px; height: 30px; flex-shrink: 0; }
-header.top .logo span { font-family: var(--hand); font-weight: 400; color: var(--accent); font-size: 15px; white-space: nowrap; }
+header.top .logo { font-weight: 700; font-size: 20px; letter-spacing: -.02em; text-decoration: none; display: flex; align-items: center; flex-shrink: 0; }
+header.top .logo img { display: block; width: auto; height: 30px; flex-shrink: 0; }
 header.top ul { display: flex; gap: 22px; list-style: none; margin: 0; padding: 0; font-size: 14px; white-space: nowrap; }
 header.top a { text-decoration: none; color: var(--muted); }
 header.top a:hover { color: var(--ink); }
 @media (max-width: 760px) { header.top .sec { display: none; } }
 @media (max-width: 480px) {
-  header.top .logo span { display: none; }
   header.top ul { gap: 16px; }
 }
 section { scroll-margin-top: 60px; }

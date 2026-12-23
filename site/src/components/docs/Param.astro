@@ -1,0 +1,116 @@
+---
+interface Props {
+  name: string;
+  type: string;
+  required?: boolean;
+  defaultVal?: string;
+}
+
+const { name, type, required = false, defaultVal } = Astro.props;
+const hasDefault = defaultVal !== undefined && defaultVal !== "";
+---
+
+<div class="xdb-param">
+  <div class="xdb-param-meta">
+    <code class="xdb-param-name">{name}</code>
+    <span class="xdb-param-type">{type}</span>
+    {
+      required ? (
+        <span class="xdb-param-badge is-required">required</span>
+      ) : hasDefault ? (
+        <span class="xdb-param-badge is-default">default: {defaultVal}</span>
+      ) : (
+        <span class="xdb-param-badge is-optional">optional</span>
+      )
+    }
+  </div>
+  <div class="xdb-param-desc">
+    <slot />
+  </div>
+</div>
+
+<style>
+  .xdb-param {
+    padding: 0.75rem 0.9rem;
+  }
+
+  .xdb-param-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.45rem;
+    line-height: 1.35;
+  }
+
+  .xdb-param-name {
+    font-family: var(--mono);
+    font-size: 0.83rem;
+    font-weight: 600;
+    color: var(--ink);
+    background: none;
+    border: 0;
+    padding: 0;
+  }
+
+  .xdb-param-type {
+    font-family: var(--mono);
+    font-size: 0.75rem;
+    color: var(--muted);
+  }
+
+  .xdb-param-badge {
+    font-family: var(--mono);
+    font-size: 0.68rem;
+    font-weight: 500;
+    line-height: 1.2;
+    padding: 0.1rem 0.42rem;
+    border-radius: 4px;
+  }
+
+  .xdb-param-badge.is-required {
+    color: #b45309;
+    background: #fef3c7;
+    border: 1px solid #fde68a;
+  }
+
+  .xdb-param-badge.is-default,
+  .xdb-param-badge.is-optional {
+    color: var(--muted);
+    background: var(--bg2);
+    border: 1px solid var(--line);
+  }
+
+  .xdb-param-desc {
+    margin-top: 0.35rem;
+    font-size: 0.875rem;
+    line-height: 1.55;
+    color: #2f333b;
+  }
+
+  .xdb-param-desc:empty {
+    display: none;
+  }
+
+  .xdb-param-desc :global(p) {
+    margin: 0;
+  }
+
+  .xdb-param-desc :global(p + p) {
+    margin-top: 0.45rem;
+  }
+
+  .xdb-param-desc :global(code) {
+    font-family: var(--mono);
+    font-size: 0.85em;
+    color: var(--ink);
+    background: var(--bg2);
+    border: 1px solid var(--line);
+    padding: 0.04em 0.3em;
+  }
+
+  .xdb-param-desc :global(a) {
+    color: var(--accent);
+    text-decoration-thickness: 1px;
+    text-underline-offset: 3px;
+  }
+</style>

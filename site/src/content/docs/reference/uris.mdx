@@ -1,0 +1,243 @@
+---
+title: URIs
+description: Address namespaces, schemas, records, and attributes with canonical xdb:// URIs or shorthand paths.
+tableOfContents: false
+---
+
+import RefSection from "../../../components/docs/RefSection.astro";
+import VerbBadge from "../../../components/docs/VerbBadge.astro";
+import ParamList from "../../../components/docs/ParamList.astro";
+import Param from "../../../components/docs/Param.astro";
+import CodeTabs from "../../../components/docs/CodeTabs.astro";
+
+<RefSection id="grammar">
+
+## URI grammar
+
+<VerbBadge verb="URI" signature="xdb://[ns]/<schema>[/<id>][#<attr>]" />
+
+Every resource in XDB has one immutable address. Shorthand paths omit `xdb://` and target the default namespace `""` (stored as `main` in SQLite and Postgres). `URI.String()` always formats the canonical `xdb://` form, using three slashes (`xdb:///posts/p-1`) when the namespace is empty.
+
+<ParamList title="Components">
+  <Param name="ns" type="string" defaultVal='""'>Namespace host component matching `[a-zA-Z0-9._-]` (excluding `.` and `..`). Empty selects the default namespace.</Param>
+  <Param name="schema" type="string">Collection name matching `[a-zA-Z0-9._-]`. SQL schemas further restrict names to `[a-z][a-z0-9_]*` (up to 63 bytes, without a leading `_` or trailing `_edges`).</Param>
+  <Param name="id" type="string">Record identifier within `schema`. Allows `/` between valid name segments for hierarchical IDs such as `files/docs/readme` (`id` is `docs/readme`).</Param>
+  <Param name="attr" type="string">Attribute fragment after `#`, matching `[a-zA-Z0-9._-]`. Requires a non-empty `schema`.</Param>
+</ParamList>
+
+| Form | Shorthand | Canonical `URI.String()` | `Depth()` |
+| --- | --- | --- | --- |
+| Zero `URI{}` | (none) | `""` | `0` |
+| Namespace | (none) | `xdb://billing` | `1` |
+| Default schema | `posts` | `xdb:///posts` | `2` |
+| Named schema | (none) | `xdb://billing/invoices` | `2` |
+| Default record | `posts/p-1` | `xdb:///posts/p-1` | `3` |
+| Hierarchical ID | `files/docs/v1` | `xdb:///files/docs/v1` | `3` |
+| Record attribute | `prefs/u-1#theme` | `xdb:///prefs/u-1#theme` | `3` |
+
+<div slot="rail">
+
+<CodeTabs title="Request">
+<div slot="cli">
+
+```bash
+# Shorthand (default namespace)
+xdb get --uri posts/p-1 -o json
+
+# Canonical (named namespace)
+xdb get --uri xdb://billing/invoices/inv-1 -o json
+```
+
+</div>
+<div slot="go">
+
+```go
+short, _ := xdb.ParseURI("posts/p-1")
+full, _ := xdb.ParseURI("xdb:///posts/p-1")
+
+same := short == full // true: URIs are comparable values
+_ = same
+fmt.Println(short.String())
+```
+
+</div>
+</CodeTabs>
+
+```json
+{
+  "_uri": "xdb:///posts/p-1",
+  "_version": 1,
+  "_updated": "2026-12-19T10:00:00Z",
+  "status": "draft",
+  "title": "Hello"
+}
+```
+
+</div>
+
+</RefSection>
+
+<RefSection id="parse-uri">
+
+## Parse a URI
+
+<VerbBadge verb="PARSE" signature="xdb.ParseURI(raw) (URI, error)" />
+
+`ParseURI` parses either a canonical `xdb://` URI or a shorthand path into an immutable, comparable `xdb.URI`. Malformed strings, foreign URL schemes, empty segments, and `.` or `..` segments fail with `ErrInvalidURI` (`INVALID_ARGUMENT`).
+
+<ParamList title="Parameters">
+  <Param name="raw" type="string" required>Canonical URI (`xdb://billing/invoices/inv-1#total`) or shorthand path (`files/docs/readme#title`).</Param>
+</ParamList>
+
+| Accessor | Return type | Returns |
+| --- | --- | --- |
+| `u.NS()` | `string` | Namespace component, or `""` for the default namespace. |
+| `u.Schema()` | `string` | Schema component, or `""` on a namespace-only URI. |
+| `u.ID()` | `string` | Record ID component (preserving internal `/` segments), or `""` when absent. |
+| `u.Attr()` | `string` | Attribute fragment without `#`, or `""` when absent. |
+| `u.String()` | `string` | Canonical `xdb://` string, or `""` for the zero `URI`. |
+
+<div slot="rail">
+
+<CodeTabs title="Request">
+<div slot="cli">
+
+```bash
+xdb get --uri 'files/docs/readme#title' -o json
+```
+
+</div>
+<div slot="go">
+
+```go
+u, _ := xdb.ParseURI("files/docs/readme#title")
+
+_ = u.NS()     // ""
+_ = u.Schema() // "files"
+_ = u.ID()     // "docs/readme"
+_ = u.Attr()   // "title"
+_ = u.String() // "xdb:///files/docs/readme#title"
+```
+
+</div>
+</CodeTabs>
+
+```json
+{
+  "uri": "xdb:///files/docs/readme#title",
+  "kind": "string",
+  "value": "Architecture"
+}
+```
+
+</div>
+
+</RefSection>
+
+<RefSection id="new-uri">
+
+## Construct from components
+
+<VerbBadge verb="NEW" signature="xdb.NewURI(ns, schema, id) (URI, error)" />
+
+`NewURI` validates individual namespace, schema, and record ID strings and builds an `xdb.URI` without string concatenation. Trailing empty strings produce a namespace-only or schema-only URI. Passing an empty `ns` and empty `schema`, or a non-empty `id` without `schema`, returns `ErrInvalidURI`.
+
+<ParamList title="Parameters">
+  <Param name="ns" type="string" defaultVal='""'>Namespace name, or `""` for the default namespace.</Param>
+  <Param name="schema" type="string" defaultVal='""'>Schema name. Required when `ns` is empty or `id` is non-empty.</Param>
+  <Param name="id" type="string" defaultVal='""'>Record ID (single segment or `/`-delimited path), or `""` for a schema URI.</Param>
+</ParamList>
+
+<div slot="rail">
+
+<CodeTabs title="Request">
+<div slot="cli">
+
+```bash
+xdb get --uri xdb://billing/invoices/inv-42 -o json
+```
+
+</div>
+<div slot="go">
+
+```go
+nsURI, _ := xdb.NewURI("billing", "", "")
+schemaURI, _ := xdb.NewURI("billing", "invoices", "")
+recURI, _ := xdb.NewURI("billing", "invoices", "inv-42")
+
+_ = nsURI.String()     // "xdb://billing"
+_ = schemaURI.String() // "xdb://billing/invoices"
+_ = recURI.String()    // "xdb://billing/invoices/inv-42"
+```
+
+</div>
+</CodeTabs>
+
+```json
+{
+  "_uri": "xdb://billing/invoices/inv-42",
+  "_version": 1,
+  "_updated": "2026-12-19T10:00:00Z",
+  "amount_cents": 4900,
+  "status": "paid"
+}
+```
+
+</div>
+
+</RefSection>
+
+<RefSection id="with-attr">
+
+## Project attributes and inspect depth
+
+<VerbBadge verb="ATTR / DEPTH" signature="u.WithAttr(attr) / u.Depth()" />
+
+`WithAttr` returns a copy of `u` with its `#attr` fragment set (`u` must include a schema). `RecordURI` and `SchemaURI` strip trailing components without mutating `u`. `Depth` returns `0` for the zero URI, `1` for namespace-only, `2` for schema, and `3` for record; `#attr` does not change `Depth`.
+
+<ParamList title="WithAttr parameters">
+  <Param name="attr" type="string" required>Attribute fragment matching `[a-zA-Z0-9._-]`. Returns `ErrInvalidURI` if `u.Schema()` is empty or `attr` is invalid.</Param>
+</ParamList>
+
+| Method | Return type | Behavior |
+| --- | --- | --- |
+| `u.WithAttr(attr)` | `(URI, error)` | Returns a new `URI` with `#attr` set. |
+| `u.RecordURI()` | `URI` | Returns a copy of `u` with `Attr` cleared. |
+| `u.SchemaURI()` | `URI` | Returns a copy of `u` with `ID` and `Attr` cleared. |
+| `u.Depth()` | `int` | Returns `0` (zero), `1` (namespace), `2` (schema), or `3` (record). |
+
+<div slot="rail">
+
+<CodeTabs title="Request">
+<div slot="cli">
+
+```bash
+xdb get --uri 'prefs/u-1#theme' -o json
+```
+
+</div>
+<div slot="go">
+
+```go
+recURI, _ := xdb.NewURI("", "prefs", "u-1")
+attrURI, _ := recURI.WithAttr("theme")
+
+_ = attrURI.Depth()             // 3
+_ = attrURI.RecordURI().String() // "xdb:///prefs/u-1"
+_ = attrURI.SchemaURI().String() // "xdb:///prefs"
+```
+
+</div>
+</CodeTabs>
+
+```json
+{
+  "uri": "xdb:///prefs/u-1#theme",
+  "kind": "string",
+  "value": "dark"
+}
+```
+
+</div>
+
+</RefSection>

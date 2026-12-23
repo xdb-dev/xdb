@@ -1,0 +1,189 @@
+---
+title: Embed XDB in Go
+description: Use immutable records, generic struct collections, single-namespace transactions, and custom drivers in Go.
+package: driver/sqlite, driver/postgres, driver/drivertest
+read_when:
+  - You embed XDB in a Go application or service
+  - You bind Go structs to a schema with xdb.Collection
+  - You implement xdb.Driver for another storage backend
+---
+
+import Contract from "../../../components/figures/Contract.astro";
+
+In this guide, you open a zero-dependency Go store, apply declarative schema plans, read and query immutable records, bind Go structs with `xdb.Collection[T]`, execute single-namespace transactions, and test custom `xdb.Driver` backends.
+
+Go examples omit error checks for brevity; see the [Errors reference](../reference/errors.mdx) for sentinel and `*xdb.Error` inspection patterns.
+
+## 1. Open a store and migrate schemas
+
+The root module `github.com/xdb-dev/xdb` depends only on the Go standard library. Import `xdb` alongside the driver your binary opens (`driver/sqlite` or `driver/postgres`), wrap the driver with `xdb.Open`, and apply schemas with `Store.Define` (single additive schema) or `Store.Plan` and `Store.Apply` (multi-schema declarative plans):
+
+```go
+drv, _ := sqlite.Open("./data")
+st, _ := xdb.Open(drv)
+defer st.Close()
+
+users := xdb.Schema("users",
+	xdb.Field("email", xdb.String, xdb.Required, xdb.Unique),
+	xdb.Field("name", xdb.String, xdb.Required),
+)
+posts := xdb.Schema("posts",
+	xdb.Field("title", xdb.String, xdb.Required),
+	xdb.Field("status", xdb.String, xdb.Indexed, xdb.Default(xdb.StringVal("draft"))),
+	xdb.Field("views", xdb.Int),
+	xdb.Edge("author", "users", xdb.Single, xdb.Required),
+	xdb.Edge("tags", "tags", xdb.Many),
+)
+
+plan, _ := st.Plan(ctx, "", users, posts)
+_ = st.Apply(ctx, plan)
+```
+
+Pass `xdb.DryRun` to validate a plan without modifying storage, or `xdb.AllowDestructive` to permit column or table drops. See the [Schemas reference](../reference/schemas.mdx) for all schema and field options.
+
+## 2. Read, write, and filter immutable records
+
+`URI`, `Value`, `Record`, `SchemaDef`, `Filter`, `Link`, `Event`, and `Plan` are immutable value types with no mutexes. Each `Value` occupies 32 bytes and allocates zero heap memory for scalars (`Int`, `Float`, `Bool`, `Time`). Operations take concrete Go option types (`xdb.IfVersion`, `xdb.Expand`, `xdb.OrderBy`, `xdb.Limit`) rather than option closures:
+
+```go
+rec, _ := xdb.NewRecord("posts/p-1",
+	xdb.Attr("title", "First principles"),
+	xdb.Attr("author", "u-1"),
+	xdb.Attr("views", 10),
+)
+stored, _ := st.Put(ctx, rec)
+
+patch, _ := xdb.NewRecord("posts/p-1",
+	xdb.Attr("status", "published"),
+	xdb.Attr("views", 11),
+)
+stored, _ = st.Patch(ctx, patch, xdb.IfVersion(stored.Version()))
+
+// Expand single edges inline on single or list reads
+hydrated, _ := st.Get(ctx, "posts/p-1", xdb.Expand{"author"})
+_ = hydrated
+
+// Fetch or write multiple records in batched SQL statements
+byURI, _ := st.GetMany(ctx, []string{"posts/p-1", "posts/p-2"}, xdb.Expand{"author"})
+_ = byURI
+
+// Query with typed Filter builders or xdb.FilterJSON; multiple filters combine with xdb.And
+page, _ := st.List(ctx, "posts",
+	xdb.Eq("status", "published"),
+	xdb.Gte("views", 10),
+	xdb.Expand{"author"},
+	xdb.OrderBy{"-views"},
+	xdb.Limit(20),
+)
+for item := range page.All() {
+	v, _ := item.Get("title")
+	title, _ := v.AsString()
+	fmt.Println(item.URI(), title)
+}
+```
+
+See the [Records reference](../reference/records.mdx), [Filters reference](../reference/filters.mdx), and [Records](../../../../../docs/concepts/records.md) for copy-on-write `Record.With` helpers and predicate builders.
+
+## 3. Bind Go structs with `xdb.Collection[T]`
+
+Bind a Go struct directly to a schema on any `xdb.Session` (`*xdb.Store` or `*xdb.Tx`) without code generation or external codec packages:
+
+```go
+type Post struct {
+	ID      string    `xdb:"_id"`
+	Version int64     `xdb:"_version"`
+	Updated time.Time `xdb:"_updated"`
+	Title   string    `xdb:"title"`
+	Status  string    `xdb:"status"`
+	Author  string    `xdb:"author"`
+	Views   *int64    `xdb:"views"`
+}
+
+posts := xdb.Collection[Post](st, "posts")
+
+views := int64(42)
+_, _ = posts.Put(ctx, "p-1", Post{
+	Title:  "Typed collections",
+	Status: "published",
+	Author: "u-1",
+	Views:  &views,
+})
+
+post, rec, _ := posts.Get(ctx, "p-1")
+_ = post
+
+_, _ = posts.Patch(ctx, "p-1", []xdb.AttrPair{
+	xdb.Attr("views", 43),
+}, xdb.IfVersion(rec.Version()))
+
+results, _ := posts.List(ctx, xdb.Eq("status", "published"), xdb.Limit(10))
+for item := range results.All() {
+	fmt.Println(item.Value().ID, item.Value().Title, item.Record().Version())
+}
+```
+
+- Tag fields with `xdb:"attr_name"`, omit the tag to use the exported Go field name, or tag `xdb:"-"` to skip a field.
+- Pointer fields (`*int64`, `*string`, `*time.Time`) encode `nil` as `null` and distinguish absent attributes from zero values.
+- System tags `xdb:"_id"`, `xdb:"_version"`, and `xdb:"_updated"` populate on reads and are ignored on writes.
+
+## 4. Run single-namespace transactions
+
+`*xdb.Store` and `*xdb.Tx` both satisfy `xdb.Session`, so functions and `TypedCollection[T]` handles accepting `xdb.Session` run unchanged inside transactions:
+
+```go
+err := st.Tx(ctx, "", func(tx *xdb.Tx) error {
+	posts := xdb.Collection[Post](tx, "posts")
+	_, _ = posts.Put(ctx, "p-2", Post{Title: "Atomic", Author: "u-1"})
+	return tx.Link(ctx, "posts/p-2", "tags", "tags/go",
+		xdb.Props{xdb.Attr("pinned", true)},
+	)
+})
+if errors.Is(err, xdb.ErrConflict) {
+	// re-read and retry with fresh version
+}
+```
+
+Pass `""` for the default namespace or a namespace name such as `"billing"`. Touching a URI from another namespace inside `fn` rolls back and returns `xdb.ErrCrossNamespaceTx`. Match errors with `errors.Is` against package sentinels (`ErrNotFound`, `ErrConflict`, `ErrUniqueViolation`, `ErrSchemaViolation`, `ErrDestructiveMigration`), or unwrap `*xdb.Error` with `errors.As`. See the [Errors reference](../reference/errors.mdx), [Stores](../../../../../docs/concepts/stores.md), and [Errors](../../../../../docs/concepts/errors.md).
+
+## 5. Implement and test a custom `Driver`
+
+`Store` enforces URI shapes, schema validation, defaults, filter parsing, and edge rules before calling `Driver`. Drivers receive validated values and resolved option structs (`GetOptions`, `WriteOptions`, `ListOptions`, `WalkOptions`, `WatchOptions`, `ApplyOptions`).
+
+<Contract
+  alt="Three groups of required methods form xdb.Driver, while six optional interfaces sit beside it and are detected by xdb.Open."
+  caption="driver contract"
+  required={{
+    head: "required driver methods",
+    sum: "xdb.Driver",
+    items: [
+      { name: "Namespaces & schemas", methods: "ListNamespaces · DefineSchema · GetSchema · ListSchemas · DeleteSchema" },
+      { name: "Records & fields", methods: "GetRecord · GetField · ListRecords · PutRecord · PatchRecord · DeleteRecord · DeleteField" },
+      { name: "1-hop edges", methods: "Link · Unlink · Neighbors · Backlinks · Close" },
+    ],
+  }}
+  optional={{
+    head: "detected by xdb.Open",
+    items: [
+      { name: "TxDriver", methods: "Tx(ctx, ns, fn)", have: "sqlite · postgres", otherwise: "otherwise: Store.Tx returns ErrUnsupported" },
+      { name: "WalkDriver", methods: "Walk(ctx, src, edge, opts)", have: "sqlite · postgres (WITH RECURSIVE)", otherwise: "otherwise: Store runs cycle-safe BFS" },
+      { name: "MigrationDriver", methods: "PlanSchemas · ApplyPlan", have: "sqlite · postgres (DDL + SQL)", otherwise: "otherwise: pure DiffSchemas + metadata apply" },
+      { name: "WatchDriver", methods: "Watch(ctx, scope, opts)", have: "sqlite · postgres", otherwise: "otherwise: Store.Watch yields ErrUnsupported" },
+      { name: "BatchGetDriver", methods: "GetRecords(ctx, uris)", have: "sqlite · postgres", otherwise: "otherwise: Store loops GetRecord" },
+      { name: "BatchWriteDriver", methods: "PutRecords · DeleteRecords", have: "sqlite · postgres", otherwise: "otherwise: Store loops PutRecord / DeleteRecord" },
+    ],
+  }}
+  foot="SQL backends can implement sqlstore.Dialect instead of raw Driver methods"
+/>
+
+To support another relational engine (such as DuckDB, libSQL, or MySQL), implement `sqlstore.Dialect` and construct a driver with `sqlstore.New`. Verify any `xdb.Driver` against the full behavioral contract with `drivertest.Run` (or `drivertest.RunWithOptions` for single-namespace or microsecond-precision backends):
+
+```go
+func TestConformance(t *testing.T) {
+	drivertest.Run(t, func(t *testing.T) xdb.Driver {
+		drv, _ := mydriver.Open(t.TempDir())
+		return drv
+	})
+}
+```
+
+See [Drivers](../../../../../docs/concepts/drivers.md) for every method precondition and fallback path.

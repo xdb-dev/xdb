@@ -15,16 +15,19 @@ export default defineConfig({
   site: "https://xdb.dev",
   base: BASE,
   trailingSlash: "always",
-  // The guides were in docs/howto before the site moved them to its own
-  // pages. The redirects keep the old links working.
+  // Redirects keep old docs/howto routes and earlier guide slugs working.
   redirects: {
     "/docs/howto/get-started": "/docs/start/",
-    "/docs/howto/define-a-schema": "/docs/guides/define-a-schema/",
-    "/docs/howto/import-types": "/docs/guides/import-types/",
-    "/docs/howto/read-and-write": "/docs/guides/read-and-write/",
-    "/docs/howto/choose-a-backend": "/docs/guides/choose-a-backend/",
+    "/docs/howto/define-a-schema": "/docs/guides/schemas-and-migrations/",
+    "/docs/howto/import-types": "/docs/guides/schemas-and-migrations/",
+    "/docs/howto/read-and-write": "/docs/guides/records-and-kv/",
+    "/docs/howto/choose-a-backend": "/docs/guides/sqlite-postgres-and-ejecting/",
     "/docs/howto/use-with-agents": "/docs/guides/use-with-agents/",
     "/docs/howto/embed-in-go": "/docs/guides/embed-in-go/",
+    "/docs/guides/define-a-schema": "/docs/guides/schemas-and-migrations/",
+    "/docs/guides/import-types": "/docs/guides/schemas-and-migrations/",
+    "/docs/guides/read-and-write": "/docs/guides/records-and-kv/",
+    "/docs/guides/choose-a-backend": "/docs/guides/sqlite-postgres-and-ejecting/",
   },
   markdown: {
     // MDX gets the same plugins from this processor.
@@ -60,11 +63,19 @@ export default defineConfig({
         replacesTitle: true,
       },
       description:
-        "XDB stores data as tuples: a path, an attribute, and a typed value. Read and write them from Go or the CLI. Keep them in memory, files, Redis, or SQLite.",
+        "Model typed records, key-value prefs, and graph edges with one schema and URI grammar. Use the same verbs from Go or a direct CLI on SQLite, Postgres, or your own driver.",
       // tokens.css is in public/ because the landing page uses it too.
       // Starlight bundles only the files in customCss.
       customCss: ["./src/styles/starlight.css"],
       head: [
+        {
+          tag: "link",
+          attrs: { rel: "icon", href: `${BASE}favicon.ico`, sizes: "48x48" },
+        },
+        {
+          tag: "link",
+          attrs: { rel: "apple-touch-icon", href: `${BASE}apple-touch-icon.png` },
+        },
         {
           tag: "meta",
           attrs: { property: "og:image", content: "https://xdb.dev/og.png" },
@@ -90,6 +101,8 @@ export default defineConfig({
         },
       ],
       components: {
+        // Stripe-style top navigation tabs and global CLI | Go toggle.
+        Header: "./src/components/Header.astro",
         // The eyebrow, the lede, and the package links.
         PageTitle: "./src/components/PageTitle.astro",
         // The edit and issue links above the previous and next pages.

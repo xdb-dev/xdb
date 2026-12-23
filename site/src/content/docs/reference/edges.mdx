@@ -1,0 +1,314 @@
+---
+title: Edges
+description: Link records, list neighbors and backlinks, and traverse graphs with Walk.
+tableOfContents: false
+---
+
+import RefSection from "../../../components/docs/RefSection.astro";
+import VerbBadge from "../../../components/docs/VerbBadge.astro";
+import ParamList from "../../../components/docs/ParamList.astro";
+import Param from "../../../components/docs/Param.astro";
+import CodeTabs from "../../../components/docs/CodeTabs.astro";
+
+<RefSection id="link">
+
+## Create or update a link
+
+<VerbBadge verb="LINK" signature="xdb link --src <uri> --edge <name> --dst <uri>" />
+
+`Link` creates or updates a directed `many` edge declared on `src`'s schema, replacing any attached edge properties when the `(src, edge, dst)` triple already exists. `single` edges are stored as attributes on `src` and must be written with [`Put`](records.mdx#put) or [`Patch`](records.mdx#patch); calling `Link` on a `single` edge returns `ErrSchemaViolation`. Typed edges require `dst` in the target schema of the same namespace, while polymorphic `*` edges accept any record URI (including weak cross-namespace references).
+
+<ParamList title="Parameters">
+  <Param name="src / --src" type="string" required>Source record URI (`posts/p-1`).</Param>
+  <Param name="edge / --edge" type="string" required>`many` edge name declared on `src`'s schema (`tags`).</Param>
+  <Param name="dst / --dst" type="string" required>Destination record URI (`tags/go`).</Param>
+  <Param name="Props / --json" type="Props | JSON">Optional edge properties (`xdb.Props{xdb.Attr("pinned", true)}` in Go, or `--json`, `--file`, or `-` in the CLI).</Param>
+</ParamList>
+
+<div slot="rail">
+
+<CodeTabs title="Request">
+<div slot="cli">
+
+```bash
+xdb link --src posts/p-1 --edge tags --dst tags/go \
+  --json '{"pinned":true}' -o json
+```
+
+</div>
+<div slot="go">
+
+```go
+_ = st.Link(ctx, "posts/p-1", "tags", "tags/go",
+	xdb.Props{
+		xdb.Attr("pinned", true),
+	},
+)
+```
+
+</div>
+</CodeTabs>
+
+```json
+{
+  "src": "xdb:///posts/p-1",
+  "edge": "tags",
+  "dst": "xdb:///tags/go",
+  "linked": true
+}
+```
+
+</div>
+
+</RefSection>
+
+<RefSection id="unlink">
+
+## Remove a link
+
+<VerbBadge verb="UNLINK" signature="xdb unlink --src <uri> --edge <name> --dst <uri>" />
+
+`Unlink` removes a directed `many` edge from `src` to `dst`. Returns `ErrNotFound` when the link does not exist, or `ErrSchemaViolation` if `edge` is undeclared or has `single` cardinality.
+
+<ParamList title="Parameters">
+  <Param name="src / --src" type="string" required>Source record URI (`posts/p-1`).</Param>
+  <Param name="edge / --edge" type="string" required>`many` edge name declared on `src`'s schema (`tags`).</Param>
+  <Param name="dst / --dst" type="string" required>Destination record URI (`tags/go`).</Param>
+</ParamList>
+
+<div slot="rail">
+
+<CodeTabs title="Request">
+<div slot="cli">
+
+```bash
+xdb unlink --src posts/p-1 --edge tags --dst tags/go -o json
+```
+
+</div>
+<div slot="go">
+
+```go
+_ = st.Unlink(ctx, "posts/p-1", "tags", "tags/go")
+```
+
+</div>
+</CodeTabs>
+
+```json
+{
+  "src": "xdb:///posts/p-1",
+  "edge": "tags",
+  "dst": "xdb:///tags/go",
+  "unlinked": true
+}
+```
+
+</div>
+
+</RefSection>
+
+<RefSection id="neighbors">
+
+## List outbound neighbors
+
+<VerbBadge verb="NEIGHBORS" signature="xdb links --uri <src> --edge <name>" />
+
+`Neighbors` (`xdb links`) returns a paginated `xdb.Page[xdb.Link]` of outbound edges from `src` along `edge`. Pass `xdb.IncludeRecords` (`--include-records`) to hydrate each `Link.Record()` with the destination `xdb.Record`. `Filter` and `OrderBy` evaluate against the hydrated destination record fields when `IncludeRecords` is set, or against edge `props` otherwise.
+
+<ParamList title="Parameters">
+  <Param name="src / --uri" type="string" required>Source record URI (`posts/p-1`).</Param>
+  <Param name="edge / --edge" type="string" required>Edge name declared on `src`'s schema (`tags` or `author`).</Param>
+  <Param name="IncludeRecords / --include-records" type="bool" defaultVal="false">Hydrate each `Link.Record()` (`record` in JSON) with the destination record.</Param>
+  <Param name="Filter / --filter" type="Filter | FilterJSON">Filter on edge `props`, or on destination record attributes when `IncludeRecords` is set.</Param>
+  <Param name="OrderBy / --order" type="[]string">Sort fields (`-` prefix for descending).</Param>
+  <Param name="Limit / --limit" type="int" defaultVal="0">Maximum links per page (`<= 0` uses store default).</Param>
+  <Param name="Offset / --offset" type="int" defaultVal="0">Number of matching links to skip.</Param>
+</ParamList>
+
+<div slot="rail">
+
+<CodeTabs title="Request">
+<div slot="cli">
+
+```bash
+xdb links --uri posts/p-1 --edge tags \
+  --include-records -o json
+```
+
+</div>
+<div slot="go">
+
+```go
+page, _ := st.Neighbors(ctx, "posts/p-1", "tags",
+	xdb.IncludeRecords,
+)
+for link := range page.All() {
+	_ = link.Dst()
+	rec, _ := link.Record()
+	_ = rec
+}
+```
+
+</div>
+</CodeTabs>
+
+```json
+{
+  "items": [
+    {
+      "src": "xdb:///posts/p-1",
+      "edge": "tags",
+      "dst": "xdb:///tags/go",
+      "updated": "2026-12-19T10:00:00Z",
+      "props": {
+        "pinned": true
+      },
+      "record": {
+        "_uri": "xdb:///tags/go",
+        "_version": 1,
+        "_updated": "2026-12-19T09:50:00Z",
+        "label": "Go"
+      }
+    }
+  ],
+  "total": 1,
+  "next_offset": 1
+}
+```
+
+</div>
+
+</RefSection>
+
+<RefSection id="backlinks">
+
+## List inbound backlinks
+
+<VerbBadge verb="BACKLINKS" signature="xdb links --uri <dst> --edge <schema>.<edge> --in" />
+
+`Backlinks` (`xdb links --in`) returns inbound links pointing to `dst` along `schemaEdge`. Use `<schema>.<edge>` (`posts.tags`) for an owning schema in `dst`'s namespace, `/<schema>.<edge>` (`/posts.mentions`) for the default namespace, or `<ns>/<schema>.<edge>` (`ops/incidents.related`) for a cross-namespace polymorphic edge. `xdb.IncludeRecords` (`--include-records`) hydrates `Link.Record()` with the source record.
+
+<ParamList title="Parameters">
+  <Param name="dst / --uri" type="string" required>Destination record URI (`tags/go`).</Param>
+  <Param name="schemaEdge / --edge" type="string" required>Owning schema and edge (`posts.tags` or `ns/schema.edge`).</Param>
+  <Param name="--in" type="bool" defaultVal="false">CLI flag on `xdb links` selecting inbound backlinks instead of outbound neighbors.</Param>
+  <Param name="IncludeRecords / --include-records" type="bool" defaultVal="false">Hydrate each `Link.Record()` (`record` in JSON) with the source record.</Param>
+  <Param name="Filter / --filter" type="Filter | FilterJSON">Filter on edge `props`, or on source record attributes when `IncludeRecords` is set.</Param>
+  <Param name="OrderBy / Limit / Offset" type="ListOption">Sorting and pagination options shared with `Neighbors` and `List`.</Param>
+</ParamList>
+
+<div slot="rail">
+
+<CodeTabs title="Request">
+<div slot="cli">
+
+```bash
+xdb links --uri tags/go --edge posts.tags \
+  --in --include-records -o json
+```
+
+</div>
+<div slot="go">
+
+```go
+page, _ := st.Backlinks(ctx, "tags/go", "posts.tags",
+	xdb.IncludeRecords,
+)
+for link := range page.All() {
+	_ = link.Src()
+	srcRec, _ := link.Record()
+	_ = srcRec
+}
+```
+
+</div>
+</CodeTabs>
+
+```json
+{
+  "items": [
+    {
+      "src": "xdb:///posts/p-1",
+      "edge": "tags",
+      "dst": "xdb:///tags/go",
+      "updated": "2026-12-19T10:00:00Z",
+      "props": {
+        "pinned": true
+      },
+      "record": {
+        "_uri": "xdb:///posts/p-1",
+        "_version": 2,
+        "_updated": "2026-12-19T10:05:00Z",
+        "author": "u-1",
+        "status": "published",
+        "title": "Hello"
+      }
+    }
+  ],
+  "total": 1,
+  "next_offset": 1
+}
+```
+
+</div>
+
+</RefSection>
+
+<RefSection id="walk">
+
+## Traverse a graph with Walk
+
+<VerbBadge verb="WALK" signature="xdb walk --uri <src> --edge <name>" />
+
+`Walk` performs a cycle-safe multi-hop traversal from `src` along `edge`, compiled to a recursive CTE on SQLite and Postgres. Each reached record appears once at its minimum hop depth, sorted by `depth` ascending and then `uri` ascending. `src` itself is excluded, and reached records in a different schema act as leaves without further expansion.
+
+<ParamList title="Parameters">
+  <Param name="src / --uri" type="string" required>Starting record URI (`tasks/t-1`).</Param>
+  <Param name="edge / --edge" type="string" required>Edge name to traverse (`blocks`).</Param>
+  <Param name="MaxDepth / --depth" type="int" defaultVal="16">Maximum hop count (`xdb.MaxDepth(n)`). Values `<= 0` apply the default cap of `16`.</Param>
+</ParamList>
+
+<div slot="rail">
+
+<CodeTabs title="Request">
+<div slot="cli">
+
+```bash
+xdb walk --uri tasks/t-1 --edge blocks --depth 4 -o json
+```
+
+</div>
+<div slot="go">
+
+```go
+nodes, _ := st.Walk(ctx, "tasks/t-1", "blocks",
+	xdb.MaxDepth(4),
+)
+for _, n := range nodes {
+	_ = n.Depth()
+	_ = n.URI()
+}
+```
+
+</div>
+</CodeTabs>
+
+```json
+{
+  "items": [
+    {
+      "uri": "xdb:///tasks/t-2",
+      "depth": 1
+    },
+    {
+      "uri": "xdb:///tasks/t-3",
+      "depth": 2
+    }
+  ]
+}
+```
+
+</div>
+
+</RefSection>

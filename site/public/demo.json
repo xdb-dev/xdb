@@ -1,138 +1,142 @@
 {
   "episodes": [
     {
-      "id": "store",
-      "label": "Store",
-      "title": "Run a small store",
-      "task": "ecommerce-store",
-      "steps": [
-        {
-          "note": "Prices are integers in paise, so money never loses precision.",
-          "cmd": "xdb schemas create xdb://shop/products --json '{\"fields\":{\"title\":{\"type\":\"string\",\"required\":true},\"price_paise\":{\"type\":\"integer\",\"required\":true},\"stock\":{\"type\":\"integer\"},\"category\":{\"type\":\"string\",\"indexed\":true}}}' --quiet",
-          "out": "",
-          "exit": 0
-        },
-        {
-          "cmd": "head -2 products.ndjson",
-          "out": "{\"_id\":\"SAREE-KANCHI-01\",\"title\":\"Kanchipuram Silk Saree\",\"price_paise\":1299900,\"stock\":3,\"category\":\"sarees\"}\n{\"_id\":\"CHAI-MASALA-500\",\"title\":\"Masala Chai 500g\",\"price_paise\":49900,\"stock\":40,\"category\":\"pantry\"}\n",
-          "exit": 0
-        },
-        {
-          "cmd": "xdb import --uri xdb://shop/products -f products.ndjson",
-          "out": "imported           6\nskipped            0\nfailed             0\nfirst_error_line   0\n",
-          "exit": 0
-        },
-        {
-          "cmd": "xdb records list xdb://shop/products --filter 'category == \"pantry\"' --fields _id,title,price_paise,stock",
-          "out": "_id               price_paise   stock   title\nCHAI-GREEN-250    34900         25      Green Tea 250g\nCHAI-MASALA-500   49900         40      Masala Chai 500g\n",
-          "exit": 0
-        },
-        {
-          "note": "Two people edit KURTA-COTTON-M at once. Both read version 1.",
-          "cmd": "xdb records get xdb://shop/products/KURTA-COTTON-M --fields title,stock,_version",
-          "out": "_id        KURTA-COTTON-M\n_version   1\nstock      10\ntitle      Cotton Kurta M\n",
-          "exit": 0
-        },
-        {
-          "cmd": "xdb records update xdb://shop/products/KURTA-COTTON-M --json '{\"_version\":1,\"stock\":9}'",
-          "out": "_id           KURTA-COTTON-M\n_ns           shop\n_schema       products\n_version      2\ncategory      apparel\nprice_paise   149900\nstock         9\ntitle         Cotton Kurta M\n",
-          "exit": 0
-        },
-        {
-          "note": "The second write still carries version 1, so it fails and does not overwrite the first.",
-          "cmd": "xdb records update xdb://shop/products/KURTA-COTTON-M --json '{\"_version\":1,\"stock\":8}' -o json",
-          "out": "{\n  \"code\": \"CONFLICT\",\n  \"message\": \"[xdb/core] revision conflict [expected=1, got=2, fix=re-read the record and retry with the current _version]\",\n  \"resource\": \"records\",\n  \"action\": \"update\",\n  \"uri\": \"xdb://shop/products/KURTA-COTTON-M\",\n  \"hint\": \"re-read the record and retry with the current _version\",\n  \"details\": {\n    \"expected\": \"1\",\n    \"got\": \"2\"\n  }\n}\n",
-          "exit": 1
-        }
-      ]
-    },
-    {
-      "id": "ledger",
-      "label": "Ledger",
-      "title": "Track a household ledger",
-      "task": "household-ledger",
-      "steps": [
-        {
-          "note": "Two bank statements for August, one transaction on each line.",
-          "cmd": "xdb schemas create xdb://household/transactions --json '{\"fields\":{\"account\":{\"type\":\"string\",\"required\":true},\"date\":{\"type\":\"time\",\"required\":true},\"description\":{\"type\":\"string\"},\"amount_paise\":{\"type\":\"integer\",\"required\":true},\"direction\":{\"type\":\"string\"},\"category\":{\"type\":\"string\",\"indexed\":true}}}' --quiet",
-          "out": "",
-          "exit": 0
-        },
-        {
-          "cmd": "head -2 august.ndjson",
-          "out": "{\"_id\":\"hdfc-20260801-1\",\"account\":\"hdfc-savings\",\"date\":\"2026-08-01T00:00:00Z\",\"description\":\"SALARY ACME TECH PVT LTD\",\"amount_paise\":12500000,\"direction\":\"credit\",\"category\":\"salary\"}\n{\"_id\":\"hdfc-20260803-1\",\"account\":\"hdfc-savings\",\"date\":\"2026-08-03T00:00:00Z\",\"description\":\"UPI-BIGBASKET\",\"amount_paise\":243050,\"direction\":\"debit\",\"category\":\"groceries\"}\n",
-          "exit": 0
-        },
-        {
-          "cmd": "xdb import --uri xdb://household/transactions -f august.ndjson",
-          "out": "imported           15\nskipped            0\nfailed             0\nfirst_error_line   0\n",
-          "exit": 0
-        },
-        {
-          "note": "Groceries in August, in paise.",
-          "cmd": "xdb records list xdb://household/transactions --filter 'category == \"groceries\"' -o ndjson | jq -s 'map(.amount_paise) | add'",
-          "out": "441075\n",
-          "exit": 0
-        },
-        {
-          "note": "Every transaction over ₹5,000, in either direction.",
-          "cmd": "xdb records list xdb://household/transactions --filter 'amount_paise > 500000' --fields _id,description,amount_paise",
-          "out": "_id                amount_paise   description\nhdfc-20260801-1    12500000       SALARY ACME TECH PVT LTD\nhdfc-20260805-1    3200000        RENT TRANSFER TO R SHARMA\nhdfc-20260815-1    1000000        ATM WITHDRAWAL\nhdfc-20260828-1    1845000        CREDIT CARD PAYMENT ICICI\nicici-20260814-1   874000         INDIGO AIRLINES\n",
-          "exit": 0
-        },
-        {
-          "note": "The BigBasket charge on 3 August was ₹2,340.50. Patch one field.",
-          "cmd": "xdb records update xdb://household/transactions/hdfc-20260803-1 --json '{\"amount_paise\":234050}'",
-          "out": "_id            hdfc-20260803-1\n_ns            household\n_schema        transactions\n_version       2\naccount        hdfc-savings\namount_paise   234050\ncategory       groceries\ndate           2026-08-03T00:00:00Z\ndescription    UPI-BIGBASKET\ndirection      debit\n",
-          "exit": 0
-        },
-        {
-          "note": "A rupee string where the schema wants paise fails before anything is written.",
-          "cmd": "xdb records update xdb://household/transactions/hdfc-20260803-1 --json '{\"amount_paise\":\"2340.50\"}' --dry-run -o json",
-          "out": "{\n  \"code\": \"SCHEMA_VIOLATION\",\n  \"message\": \"[xdb/core] schema violation: field \\\"amount_paise\\\": cannot decode as INTEGER [reason=decode_failed, field=amount_paise, expected=INTEGER, got=STRING]\",\n  \"resource\": \"records\",\n  \"action\": \"update\",\n  \"uri\": \"xdb://household/transactions/hdfc-20260803-1\",\n  \"hint\": \"run xdb describe --uri <schema-uri> to inspect the schema\",\n  \"details\": {\n    \"expected\": \"INTEGER\",\n    \"field\": \"amount_paise\",\n    \"got\": \"STRING\",\n    \"reason\": \"decode_failed\"\n  }\n}\n",
-          "exit": 1
-        }
-      ]
-    },
-    {
       "id": "issues",
       "label": "Issue tracker",
-      "title": "Triage an issue tracker",
-      "task": "issue-tracker",
+      "title": "Model issues, blockers, and filters",
       "steps": [
         {
-          "note": "Twelve issues from a Linear-style export.",
-          "cmd": "xdb schemas create xdb://tracker/issues --json '{\"fields\":{\"title\":{\"type\":\"string\",\"required\":true},\"state\":{\"type\":\"string\",\"indexed\":true},\"priority\":{\"type\":\"string\"},\"labels\":{\"type\":\"array\",\"elem_type\":\"string\"},\"assignee\":{\"type\":\"string\"},\"created_at\":{\"type\":\"time\"}}}' --quiet",
-          "out": "",
+          "note": "Declare typed fields with defaults and a self-referential blocks edge.",
+          "cmd": "xdb schemas create --uri issues --json '{\"fields\":{\"title\":{\"type\":\"string\",\"required\":true},\"state\":{\"type\":\"string\",\"default\":\"open\",\"indexed\":true},\"priority\":{\"type\":\"int\",\"default\":2}},\"edges\":{\"blocks\":{\"target\":\"issues\"}}}'",
+          "out": "NAME      KIND       TYPE    REQUIRED  DEFAULT  DESCRIPTION\npriority  field      int     false     2        \nstate     field      string  false     open     \ntitle     field      string  true               \nblocks    edge many  issues  false              \n",
           "exit": 0
         },
         {
-          "cmd": "xdb import --uri xdb://tracker/issues -f issues.ndjson",
-          "out": "imported           12\nskipped            0\nfailed             0\nfirst_error_line   0\n",
+          "note": "Write three issues. Omitted state takes its schema default.",
+          "cmd": "xdb put --uri issues/i-1 --json '{\"title\":\"Per-namespace SQLite files\",\"priority\":1}'",
+          "out": "ATTR      VALUE\n_uri      xdb:///issues/i-1\n_version  1\n_updated  2026-12-22T11:02:21.340039Z\npriority  1\nstate     open\ntitle     Per-namespace SQLite files\n",
           "exit": 0
         },
         {
-          "note": "Open issues that nobody owns.",
-          "cmd": "xdb records list xdb://tracker/issues --filter 'state == \"open\" && !has(assignee)' --fields _id,priority,title",
-          "out": "_id   priority   title\n12    P3         Keyboard shortcuts\n2     P3         Add dark mode\n8     P3         Onboarding tour\n9     P1         Rate limit 429 on bulk import\n",
+          "cmd": "xdb put --uri issues/i-2 --json '{\"title\":\"Declarative schema diff\",\"priority\":1}'",
+          "out": "ATTR      VALUE\n_uri      xdb:///issues/i-2\n_version  1\n_updated  2026-12-22T11:02:21.355371Z\npriority  1\nstate     open\ntitle     Declarative schema diff\n",
           "exit": 0
         },
         {
-          "note": "Give all of them to rohan in one batch.",
-          "cmd": "xdb records list xdb://tracker/issues --filter 'state == \"open\" && !has(assignee)' -o ndjson | jq -c '{op: \"records.update\", uri: (\"xdb://tracker/issues/\" + ._id), data: {assignee: \"rohan\"}}' | xdb batch -",
-          "out": "{\n  \"results\": [\n    {\n      \"uri\": \"xdb://tracker/issues/12\",\n      \"status\": \"ok\",\n      \"index\": 0\n    },\n    {\n      \"uri\": \"xdb://tracker/issues/2\",\n      \"status\": \"ok\",\n      \"index\": 1\n    },\n    {\n      \"uri\": \"xdb://tracker/issues/8\",\n      \"status\": \"ok\",\n      \"index\": 2\n    },\n    {\n      \"uri\": \"xdb://tracker/issues/9\",\n      \"status\": \"ok\",\n      \"index\": 3\n    }\n  ],\n  \"total\": 4,\n  \"succeeded\": 4,\n  \"failed\": 0\n}\n",
+          "cmd": "xdb put --uri issues/i-3 --json '{\"title\":\"CLI batch transactions\",\"priority\":2}'",
+          "out": "ATTR      VALUE\n_uri      xdb:///issues/i-3\n_version  1\n_updated  2026-12-22T11:02:21.369877Z\npriority  2\nstate     open\ntitle     CLI batch transactions\n",
           "exit": 0
         },
         {
-          "note": "Raise #9 to P0.",
-          "cmd": "xdb records update xdb://tracker/issues/9 --json '{\"priority\":\"P0\"}'",
-          "out": "_id          9\n_ns          tracker\n_schema      issues\n_version     3\nassignee     rohan\ncreated_at   2026-08-09T09:00:00Z\nlabels       [bug]\npriority     P0\nstate        open\ntitle        Rate limit 429 on bulk import\n",
+          "note": "Link a blocking chain: i-1 blocks i-2, and i-2 blocks i-3.",
+          "cmd": "xdb link --src issues/i-1 --edge blocks --dst issues/i-2",
+          "out": "linked xdb:///issues/i-1 blocks xdb:///issues/i-2\n",
           "exit": 0
         },
         {
-          "note": "Open issues for priya.",
-          "cmd": "xdb records list xdb://tracker/issues --filter 'assignee == \"priya\" && state == \"open\"' --fields _id,priority,title",
-          "out": "_id   priority   title\n1     P1         Login fails on Safari\n7     P0         Payment webhook retries\n",
+          "cmd": "xdb link --src issues/i-2 --edge blocks --dst issues/i-3",
+          "out": "linked xdb:///issues/i-2 blocks xdb:///issues/i-3\n",
+          "exit": 0
+        },
+        {
+          "note": "Walk every transitive blocker from i-1 with cycle-safe minimum depth.",
+          "cmd": "xdb walk --uri issues/i-1 --edge blocks",
+          "out": "DEPTH  URI\n1      xdb:///issues/i-2\n2      xdb:///issues/i-3\n",
+          "exit": 0
+        },
+        {
+          "note": "Filter open priority-1 issues with a JSON query.",
+          "cmd": "xdb ls --uri issues --filter '{\"state\":\"open\",\"priority\":{\"lte\":1}}' --order title",
+          "out": "ID   VERSION  UPDATED                      priority  state  title\ni-2  1        2026-12-22T11:02:21.355371Z  1         open   Declarative schema diff\ni-1  1        2026-12-22T11:02:21.340039Z  1         open   Per-namespace SQLite files\n",
+          "exit": 0
+        }
+      ]
+    },
+    {
+      "id": "migrations",
+      "label": "Citations & migrations",
+      "title": "Evolve schemas and link citations",
+      "steps": [
+        {
+          "note": "Apply a declarative schema directory to the store.",
+          "cmd": "cat schemas/papers.json",
+          "out": "{\n  \"name\": \"papers\",\n  \"fields\": {\n    \"title\": {\n      \"type\": \"string\",\n      \"required\": true\n    },\n    \"year\": {\n      \"type\": \"int\",\n      \"required\": true\n    }\n  },\n  \"edges\": {\n    \"cites\": {\n      \"target\": \"papers\"\n    }\n  }\n}\n",
+          "exit": 0
+        },
+        {
+          "cmd": "xdb schema apply --dir schemas",
+          "out": "KIND           SCHEMA         TARGET  DESTRUCTIVE  DETAIL\ncreate_schema  xdb:///papers          false        create schema papers\n",
+          "exit": 0
+        },
+        {
+          "note": "Load papers and citation edges together in one atomic transaction.",
+          "cmd": "cat seed.ndjson",
+          "out": "{\"op\":\"put\",\"uri\":\"papers/codd-1970\",\"data\":{\"title\":\"A Relational Model of Data\",\"year\":1970}}\n{\"op\":\"put\",\"uri\":\"papers/sequel-1974\",\"data\":{\"title\":\"SEQUEL: A Structured English Query Language\",\"year\":1974}}\n{\"op\":\"put\",\"uri\":\"papers/postgres-1986\",\"data\":{\"title\":\"The Design of POSTGRES\",\"year\":1986}}\n{\"op\":\"link\",\"src\":\"papers/sequel-1974\",\"edge\":\"cites\",\"dst\":\"papers/codd-1970\",\"props\":{\"section\":\"1\"}}\n{\"op\":\"link\",\"src\":\"papers/postgres-1986\",\"edge\":\"cites\",\"dst\":\"papers/codd-1970\",\"props\":{\"section\":\"2\"}}\n",
+          "exit": 0
+        },
+        {
+          "cmd": "cat seed.ndjson | xdb batch -",
+          "out": "OP    URI                          VERSION\nput   xdb:///papers/codd-1970      1\nput   xdb:///papers/sequel-1974    1\nput   xdb:///papers/postgres-1986  1\nlink  xdb:///papers/sequel-1974    \nlink  xdb:///papers/postgres-1986  \n",
+          "exit": 0
+        },
+        {
+          "note": "Add an indexed venue field and inspect the generated SQL migration plan.",
+          "cmd": "xdb schema diff --dir schemas-v2 -o json",
+          "out": "{\n  \"ns\": \"\",\n  \"destructive\": false,\n  \"changes\": [\n    {\n      \"kind\": \"add_field\",\n      \"schema\": \"xdb:///papers\",\n      \"target\": \"venue\",\n      \"detail\": \"add field venue string\",\n      \"destructive\": false\n    },\n    {\n      \"kind\": \"add_index\",\n      \"schema\": \"xdb:///papers\",\n      \"target\": \"venue\",\n      \"detail\": \"add index on venue\",\n      \"destructive\": false\n    }\n  ],\n  \"sql\": [\n    \"ALTER TABLE papers ADD COLUMN venue TEXT\",\n    \"CREATE INDEX IF NOT EXISTS \\\"papers.venue_idx\\\" ON papers (venue)\",\n    \"INSERT INTO _xdb_schemas (name, revision, def) VALUES ('papers', 2, '{\\\"edges\\\":{\\\"cites\\\":{\\\"target\\\":\\\"papers\\\",\\\"cardinality\\\":\\\"many\\\"}},\\\"fields\\\":{\\\"title\\\":{\\\"type\\\":\\\"string\\\",\\\"required\\\":true},\\\"venue\\\":{\\\"type\\\":\\\"string\\\",\\\"indexed\\\":true},\\\"year\\\":{\\\"type\\\":\\\"int\\\",\\\"required\\\":true}},\\\"mode\\\":\\\"strict\\\",\\\"name\\\":\\\"papers\\\",\\\"revision\\\":2}') ON CONFLICT (name) DO UPDATE SET revision = excluded.revision, def = excluded.def\"\n  ]\n}\n",
+          "exit": 0
+        },
+        {
+          "cmd": "xdb schema apply --dir schemas-v2",
+          "out": "KIND       SCHEMA         TARGET  DESTRUCTIVE  DETAIL\nadd_field  xdb:///papers  venue   false        add field venue string\nadd_index  xdb:///papers  venue   false        add index on venue\n",
+          "exit": 0
+        },
+        {
+          "note": "List inbound citations to Codd (1970) with edge properties and hydrated records.",
+          "cmd": "xdb links --uri papers/codd-1970 --edge papers.cites --in --include-records",
+          "out": "SRC                          EDGE   DST                      PROPS      RECORD\nxdb:///papers/postgres-1986  cites  xdb:///papers/codd-1970  section=2  title=The Design of POSTGRES year=1986\nxdb:///papers/sequel-1974    cites  xdb:///papers/codd-1970  section=1  title=SEQUEL: A Structured English Query Language year=1974\n",
+          "exit": 0
+        }
+      ]
+    },
+    {
+      "id": "namespaces",
+      "label": "Namespaces & KV",
+      "title": "Isolate namespaces and KV prefs",
+      "steps": [
+        {
+          "note": "Create a strict schema in the default namespace.",
+          "cmd": "xdb schemas create --uri posts --json '{\"fields\":{\"title\":{\"type\":\"string\",\"required\":true}}}'",
+          "out": "NAME   KIND   TYPE    REQUIRED  DEFAULT  DESCRIPTION\ntitle  field  string  true               \n",
+          "exit": 0
+        },
+        {
+          "note": "Create a KV schema in the isolated workspace namespace.",
+          "cmd": "xdb schemas create --uri xdb://workspace/prefs --mode kv",
+          "out": "NAME  KIND  TYPE  REQUIRED  DEFAULT  DESCRIPTION\n",
+          "exit": 0
+        },
+        {
+          "note": "Patch dotted keys onto a record without declaring columns upfront.",
+          "cmd": "xdb patch --uri xdb://workspace/prefs/u-1 --json '{\"theme\":\"dark\",\"editor.tab_size\":2}'",
+          "out": "ATTR             VALUE\n_uri             xdb://workspace/prefs/u-1\n_version         1\n_updated         2026-12-22T11:02:21.515246Z\neditor.tab_size  2\ntheme            dark\n",
+          "exit": 0
+        },
+        {
+          "note": "Patch one more key; existing keys stay intact and _version increments.",
+          "cmd": "xdb patch --uri xdb://workspace/prefs/u-1 --json '{\"editor.wrap\":true}'",
+          "out": "ATTR             VALUE\n_uri             xdb://workspace/prefs/u-1\n_version         2\n_updated         2026-12-22T11:02:21.526131Z\neditor.tab_size  2\neditor.wrap      true\ntheme            dark\n",
+          "exit": 0
+        },
+        {
+          "note": "Read a single attribute directly with #attr.",
+          "cmd": "xdb get --uri 'xdb://workspace/prefs/u-1#editor.tab_size' -o json",
+          "out": "{\n  \"uri\": \"xdb://workspace/prefs/u-1#editor.tab_size\",\n  \"kind\": \"int\",\n  \"value\": 2\n}\n",
+          "exit": 0
+        },
+        {
+          "note": "List every namespace in the store. On SQLite, each namespace is its own .db file.",
+          "cmd": "xdb ls",
+          "out": "NAMESPACE\n(default)\nworkspace\n",
           "exit": 0
         }
       ]

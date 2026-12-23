@@ -1,0 +1,180 @@
+---
+title: Watch
+description: Stream record and edge mutations with stateless Since cursors, SQLite and Postgres watch engines, and EventTTL retention.
+tableOfContents: false
+---
+
+import RefSection from "../../../components/docs/RefSection.astro";
+import VerbBadge from "../../../components/docs/VerbBadge.astro";
+import ParamList from "../../../components/docs/ParamList.astro";
+import Param from "../../../components/docs/Param.astro";
+import CodeTabs from "../../../components/docs/CodeTabs.astro";
+
+<RefSection id="watch">
+
+## Stream changes and resume from cursors
+
+<VerbBadge verb="WATCH" signature="xdb watch [--uri <scope>] [--since <cursor>]" />
+
+`Store.Watch` (`xdb watch`) streams immutable `xdb.Event` items for a single namespace, schema, or record directly from the store with no daemon and no server-side consumer registration. In the CLI, `xdb watch` always emits one NDJSON line per event until interrupted (`SIGINT` or `SIGTERM`). In Go, `Watch` returns an `iter.Seq2[xdb.Event, error]` iterator that exits cleanly when `ctx` is canceled or the store closes. Without `Since`, watching starts at the tail of the log; with `Since`, watching replays all retained events strictly after `cursor` before tailing live writes.
+
+<ParamList title="Parameters">
+  <Param name="scope / --uri" type="string" defaultVal='""'>Empty `""` (default namespace), namespace URI (`xdb://billing`), schema URI (`posts` or `xdb://billing/invoices`), or record URI (`posts/p-1`). Attribute URIs (`#attr`) fail with `ErrInvalidURI`.</Param>
+  <Param name="Since / --since" type="string">Opaque stateless `Event.Cursor()` token from an earlier event in the same namespace database. Any number of consumers may resume from the same cursor.</Param>
+</ParamList>
+
+<div slot="rail">
+
+<CodeTabs title="Request">
+<div slot="cli">
+
+```bash
+# Live tail on one schema
+xdb watch --uri posts
+
+# Stateless replay and tail after a saved cursor
+xdb watch --uri posts --since 41
+```
+
+</div>
+<div slot="go">
+
+```go
+for ev, _ := range st.Watch(ctx, "posts", xdb.Since("41")) {
+	_ = ev.Cursor()
+	_ = ev.Op()
+	_ = ev.URI()
+}
+```
+
+</div>
+</CodeTabs>
+
+```json
+{"cursor":"42","op":"put","uri":"xdb:///posts/p-1","version":1,"data":{"status":"draft","title":"Hello"},"ts":"2026-12-19T10:00:00Z"}
+{"cursor":"43","op":"patch","uri":"xdb:///posts/p-1","version":2,"data":{"status":"published"},"ts":"2026-12-19T10:05:00Z"}
+```
+
+</div>
+
+</RefSection>
+
+<RefSection id="event-payload">
+
+## The Event payload
+
+<VerbBadge verb="EVENT" signature="xdb.Event (NDJSON)" />
+
+Every record and edge mutation writes a row to the namespace's `_xdb_events` table inside the same SQL transaction as the write itself. Schema prefix matching is exact (`notes` never matches `notes_log`).
+
+<ParamList title="Event fields and methods">
+  <Param name="cursor / Cursor()" type="string" required>Opaque stateless resume token for `--since` / `xdb.Since`.</Param>
+  <Param name="op / Op()" type="EventOp" required>One of `"put"` (`xdb.EventPut`), `"patch"` (`xdb.EventPatch`), `"delete"` (`xdb.EventDelete`), `"link"` (`xdb.EventLink`), or `"unlink"` (`xdb.EventUnlink`).</Param>
+  <Param name="uri / URI()" type="string | URI" required>Canonical record URI (`xdb://[ns]/<schema>/<id>`). For `link` and `unlink`, `uri` is the source record URI.</Param>
+  <Param name="version / Version()" type="int64">Stamped `_version` after `put`, `patch`, or a `single`-edge update. `0` (omitted in JSON) for `delete` and `many`-edge `link`/`unlink`.</Param>
+  <Param name="data / Data()" type="json.RawMessage">Full attributes object for `put`; diff object (`null` for unset fields) for `patch`; `{"edge":"...","dst":"...","props":{...}}` for `link` and `unlink`; empty (omitted) for `delete`.</Param>
+  <Param name="ts / Time()" type="string | time.Time" required>Commit timestamp in UTC (`RFC3339Nano` in JSON).</Param>
+</ParamList>
+
+<div slot="rail">
+
+<CodeTabs title="Request">
+<div slot="cli">
+
+```bash
+xdb watch --uri posts | jq -c 'select(.op == "link" or .op == "patch")'
+```
+
+</div>
+<div slot="go">
+
+```go
+for ev, _ := range st.Watch(ctx, "posts") {
+	switch ev.Op() {
+	case xdb.EventPut, xdb.EventPatch:
+		_ = ev.Version()
+		_ = ev.Data()
+	case xdb.EventLink, xdb.EventUnlink:
+		_ = ev.Data()
+	case xdb.EventDelete:
+		_ = ev.Time()
+	}
+}
+```
+
+</div>
+</CodeTabs>
+
+```json
+{"cursor":"44","op":"put","uri":"xdb:///posts/p-1","version":1,"data":{"author":"u-1","status":"draft","title":"Hello"},"ts":"2026-12-19T10:00:00Z"}
+{"cursor":"45","op":"patch","uri":"xdb:///posts/p-1","version":2,"data":{"status":"published","views":null},"ts":"2026-12-19T10:01:00Z"}
+{"cursor":"46","op":"link","uri":"xdb:///posts/p-1","data":{"edge":"tags","dst":"xdb:///tags/go","props":{"pinned":true}},"ts":"2026-12-19T10:02:00Z"}
+{"cursor":"47","op":"unlink","uri":"xdb:///posts/p-1","data":{"edge":"tags","dst":"xdb:///tags/go"},"ts":"2026-12-19T10:03:00Z"}
+{"cursor":"48","op":"delete","uri":"xdb:///posts/p-1","ts":"2026-12-19T10:04:00Z"}
+```
+
+</div>
+
+</RefSection>
+
+<RefSection id="delivery-and-retention">
+
+## SQLite vs Postgres delivery and EventTTL
+
+<VerbBadge verb="DRIVERS" signature="sqlite.EventTTL / postgres.EventTTL" />
+
+SQLite and Postgres expose the exact same `Store.Watch` signature and NDJSON stream while using native change detection under the hood:
+
+- **SQLite** (`sqlite.Open`): pins one read connection per active watcher and reads `PRAGMA data_version` every `25ms`. It queries `_xdb_events` (up to `256` rows per batch) only when `data_version` changes, releasing rows before yielding so slow consumers never hold locks. Cursors are decimal `seq` integers (`"42"`).
+- **Postgres** (`postgres.Open`): batches the mutation, the `_xdb_events` insert (`txid xid8`), expired-event pruning, and `pg_notify('xdb_changes', ...)` in one round-trip. Watch holds a dedicated `LISTEN xdb_changes` connection with a fallback poll (`postgres.WatchPollInterval`, default `2s`). Cursors encode `pg_snapshot` ranges (`"lo/hi/seq"` or bare `"hi"` in `xmin:xmax:xip,...` form) evaluated with `pg_visible_in_snapshot`, guaranteeing gap-free replay even when concurrent transactions commit out of `seq` order.
+- **`EventTTL`**: both drivers default to `EventTTL(0)` (keep all events). Setting a positive `EventTTL` enables lazy retention: each write deletes `_xdb_events` rows in that namespace older than `now - EventTTL` inside the write transaction, with no background sweeper.
+
+<ParamList title="Driver watch and retention options">
+  <Param name="sqlite.EventTTL(d)" type="time.Duration" defaultVal="0">Prune `_xdb_events` rows older than `d` on each SQLite write (`0` retains all events).</Param>
+  <Param name="postgres.EventTTL(d)" type="time.Duration" defaultVal="0">Prune `_xdb_events` rows older than `d` in each Postgres write batch (`0` retains all events).</Param>
+  <Param name="postgres.WatchPollInterval(d)" type="time.Duration" defaultVal="2s">Fallback interval when waiting on `LISTEN xdb_changes`.</Param>
+</ParamList>
+
+<div slot="rail">
+
+<CodeTabs title="Request">
+<div slot="cli">
+
+```bash
+# Watch a local SQLite directory
+xdb --store ./data watch --uri posts
+
+# Watch a Postgres namespace database
+xdb --store postgres://user@localhost:5432 watch --uri xdb://billing/invoices
+```
+
+</div>
+<div slot="go">
+
+```go
+// SQLite with 24h lazy event retention
+sqDrv, _ := sqlite.Open("./data",
+	sqlite.EventTTL(24*time.Hour),
+)
+sqStore, _ := xdb.Open(sqDrv)
+_ = sqStore
+
+// Postgres with 7d event retention and 5s fallback poll
+pgDrv, _ := postgres.Open("postgres://user@localhost:5432",
+	postgres.EventTTL(7*24*time.Hour),
+	postgres.WatchPollInterval(5*time.Second),
+)
+pgStore, _ := xdb.Open(pgDrv)
+_ = pgStore
+```
+
+</div>
+</CodeTabs>
+
+```json
+{"cursor":"740:740:/740:742:/18","op":"put","uri":"xdb://billing/invoices/inv-1","version":1,"data":{"amount_cents":4900,"status":"paid"},"ts":"2026-12-19T10:00:00Z"}
+```
+
+</div>
+
+</RefSection>

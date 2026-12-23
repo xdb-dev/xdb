@@ -1,0 +1,260 @@
+---
+import config from "virtual:starlight/user-config";
+import Search from "@astrojs/starlight/components/Search.astro";
+import SiteTitle from "@astrojs/starlight/components/SiteTitle.astro";
+import SocialIcons from "@astrojs/starlight/components/SocialIcons.astro";
+
+const shouldRenderSearch =
+  config.pagefind ||
+  config.components.Search !== "@astrojs/starlight/components/Search.astro";
+
+const pathname = Astro.url.pathname;
+
+const tabs = [
+  {
+    label: "Get started",
+    href: "/docs/start/",
+    active: pathname.startsWith("/docs/start"),
+  },
+  {
+    label: "Guides",
+    href: "/docs/guides/schemas-and-migrations/",
+    active: pathname.startsWith("/docs/guides"),
+  },
+  {
+    label: "Reference",
+    href: "/docs/reference/uris/",
+    active: pathname.startsWith("/docs/reference"),
+  },
+  {
+    label: "Architecture",
+    href: "/docs/concepts/",
+    active: pathname.startsWith("/docs/concepts"),
+  },
+];
+---
+
+<div class="xdb-header">
+  <div class="title-wrapper sl-flex">
+    <SiteTitle />
+  </div>
+
+  <nav class="header-tabs print:hidden" aria-label="Documentation sections">
+    {
+      tabs.map((tab) => (
+        <a
+          href={tab.href}
+          class:list={["nav-tab", { "is-active": tab.active }]}
+          aria-current={tab.active ? "page" : undefined}
+        >
+          {tab.label}
+        </a>
+      ))
+    }
+  </nav>
+
+  <div class="right-controls sl-flex print:hidden">
+    <div class="xdb-global-surf" role="group" aria-label="Code surface">
+      <button
+        type="button"
+        class="xdb-surf-pill active"
+        data-xdb-surf="cli"
+        aria-pressed="true"
+      >
+        CLI
+      </button>
+      <button
+        type="button"
+        class="xdb-surf-pill"
+        data-xdb-surf="go"
+        aria-pressed="false"
+      >
+        Go
+      </button>
+    </div>
+
+    <div class="search-wrap sl-flex">
+      {shouldRenderSearch && <Search />}
+    </div>
+
+    <div class="sl-hidden md:sl-flex social-icons">
+      <SocialIcons />
+    </div>
+  </div>
+</div>
+
+<script is:inline>
+  (() => {
+    const KEY = "xdb-surface";
+    const apply = (val, persist) => {
+      const surface = val === "go" ? "go" : "cli";
+      document.documentElement.dataset.xdbSurface = surface;
+      if (persist) {
+        try {
+          localStorage.setItem(KEY, surface);
+        } catch {}
+      }
+      for (const btn of document.querySelectorAll("[data-xdb-surf]")) {
+        const on = btn.getAttribute("data-xdb-surf") === surface;
+        btn.classList.toggle("active", on);
+        btn.setAttribute("aria-pressed", String(on));
+      }
+    };
+
+    let initial = "cli";
+    try {
+      const saved = localStorage.getItem(KEY);
+      if (saved === "go" || saved === "cli") initial = saved;
+    } catch {}
+    apply(initial, false);
+
+    if (!window.__xdbSurfaceBound) {
+      window.__xdbSurfaceBound = true;
+      document.addEventListener("click", (e) => {
+        const target =
+          e.target instanceof Element
+            ? e.target.closest("[data-xdb-surf]")
+            : null;
+        if (!target) return;
+        apply(target.getAttribute("data-xdb-surf"), true);
+      });
+      document.addEventListener("DOMContentLoaded", () => {
+        apply(document.documentElement.dataset.xdbSurface || initial, false);
+      });
+    }
+  })();
+</script>
+
+<style>
+  .xdb-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    height: 100%;
+  }
+
+  .title-wrapper {
+    overflow: clip;
+    padding: 0.25rem;
+    margin: -0.25rem;
+    min-width: 0;
+    flex-shrink: 0;
+  }
+
+  .header-tabs {
+    display: none;
+    align-items: stretch;
+    gap: 1.35rem;
+    height: var(--sl-nav-height);
+    margin-block: calc(-1 * var(--sl-nav-pad-y));
+    margin-inline: auto;
+  }
+
+  @media (min-width: 50rem) {
+    .header-tabs {
+      display: flex;
+    }
+  }
+
+  .nav-tab {
+    display: inline-flex;
+    align-items: center;
+    padding-inline: 0.15rem;
+    border-top: 2px solid transparent;
+    border-bottom: 2px solid transparent;
+    font-family: var(--sans);
+    font-size: 0.86rem;
+    font-weight: 500;
+    color: var(--muted);
+    text-decoration: none;
+    white-space: nowrap;
+    transition: color 0.15s ease, border-color 0.15s ease;
+  }
+
+  .nav-tab:hover {
+    color: var(--ink);
+  }
+
+  .nav-tab.is-active {
+    color: var(--ink);
+    font-weight: 600;
+    border-bottom-color: var(--accent);
+  }
+
+  .right-controls {
+    align-items: center;
+    gap: 0.75rem;
+    flex-shrink: 0;
+  }
+
+  .xdb-global-surf {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding: 2px;
+    background: var(--bg2);
+    border: 1px solid var(--line);
+    border-radius: 6px;
+  }
+
+  .xdb-surf-pill {
+    font-family: var(--mono);
+    font-size: 0.72rem;
+    font-weight: 600;
+    line-height: 1;
+    padding: 0.32rem 0.6rem;
+    border: 0;
+    border-radius: 4px;
+    background: transparent;
+    color: var(--muted);
+    cursor: pointer;
+    transition: background-color 0.12s ease, color 0.12s ease;
+  }
+
+  .xdb-surf-pill:hover {
+    color: var(--ink);
+  }
+
+  :global(html:not([data-xdb-surface="go"])) .xdb-surf-pill[data-xdb-surf="cli"],
+  :global(html[data-xdb-surface="go"]) .xdb-surf-pill[data-xdb-surf="go"] {
+    background: var(--accent);
+    color: #ffffff;
+  }
+
+  .search-wrap {
+    align-items: center;
+  }
+
+  .search-wrap :global(button[data-open-modal]) {
+    width: auto;
+  }
+
+  @media (min-width: 50rem) {
+    .search-wrap :global(button[data-open-modal]) {
+      min-width: 9.5rem;
+      height: 2rem;
+      border-radius: 6px;
+    }
+  }
+
+  @media (min-width: 72rem) {
+    .search-wrap :global(button[data-open-modal]) {
+      min-width: 12.5rem;
+    }
+  }
+
+  .social-icons {
+    gap: 0.75rem;
+    align-items: center;
+    padding-inline-start: 0.25rem;
+  }
+
+  .social-icons :global(a) {
+    color: var(--muted);
+  }
+
+  .social-icons :global(a:hover) {
+    color: var(--ink);
+  }
+</style>

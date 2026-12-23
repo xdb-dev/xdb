@@ -1,0 +1,314 @@
+---
+title: Migrations
+description: Diff declarative schemas, preview backend SQL, rename fields safely, and apply migration plans.
+tableOfContents: false
+---
+
+import RefSection from "../../../components/docs/RefSection.astro";
+import VerbBadge from "../../../components/docs/VerbBadge.astro";
+import ParamList from "../../../components/docs/ParamList.astro";
+import Param from "../../../components/docs/Param.astro";
+import CodeTabs from "../../../components/docs/CodeTabs.astro";
+
+<RefSection id="plan">
+
+## Plan a declarative migration
+
+<VerbBadge verb="PLAN" signature="xdb schema diff --dir schemas/" />
+
+`Store.Plan` (`xdb schema diff`) diffs the desired complete set of schemas for one namespace against the store's live catalog without modifying storage. Any live schema in that namespace omitted from the desired set produces a `drop_schema` step. On SQLite and Postgres, `Plan.SQL()` returns the exact DDL statements that `Apply` will run, and `--name` writes them to `<out>/<timestamp>_<name>.sql`.
+
+<ParamList title="Parameters">
+  <Param name="ns / --ns" type="string" defaultVal='""'>Target namespace (`""` for default). In the CLI, defaults to the namespace declared in the schema files.</Param>
+  <Param name="schemas / --dir" type="[]SchemaDef | path" defaultVal='"schemas"'>Desired schemas in Go, or directory of `*.json` schema files in the CLI.</Param>
+  <Param name="--name" type="string">Slug matching `^[a-z0-9][a-z0-9_-]*$`. Writes a timestamped `.sql` migration file when the plan is non-empty.</Param>
+  <Param name="--out" type="string" defaultVal='"migrations"'>Directory where `--name` writes the `.sql` file.</Param>
+</ParamList>
+
+| Plan method | Return type | Returns |
+| --- | --- | --- |
+| `plan.NS()` | `string` | Target namespace (`""` for default). |
+| `plan.Len()` / `plan.IsEmpty()` | `int` / `bool` | Number of steps in the plan and whether it has zero changes. |
+| `plan.HasDestructive()` | `bool` | Whether any step can drop or rewrite existing data. |
+| `plan.Changes()` | `iter.Seq[Change]` | Steps in deterministic schema, field, and edge order. |
+| `plan.SQL()` | `[]string` | Backend-specific SQL DDL statements for the plan. |
+
+<div slot="rail">
+
+<CodeTabs title="Request">
+<div slot="cli">
+
+```bash
+xdb schema diff --dir schemas/ \
+  --name add_venue --out migrations/ -o json
+```
+
+</div>
+<div slot="go">
+
+```go
+posts := xdb.Schema("posts",
+	xdb.Field("title", xdb.String, xdb.Required),
+	xdb.Field("venue", xdb.String, xdb.Indexed),
+)
+
+plan, _ := st.Plan(ctx, "", posts)
+_ = plan.HasDestructive() // false
+_ = plan.SQL()
+```
+
+</div>
+</CodeTabs>
+
+```json
+{
+  "ns": "",
+  "destructive": false,
+  "changes": [
+    {
+      "kind": "add_field",
+      "schema": "xdb:///posts",
+      "target": "venue",
+      "detail": "add field venue string",
+      "destructive": false
+    },
+    {
+      "kind": "add_index",
+      "schema": "xdb:///posts",
+      "target": "venue",
+      "detail": "add index on venue",
+      "destructive": false
+    }
+  ],
+  "sql": [
+    "ALTER TABLE \"posts\" ADD COLUMN \"venue\" TEXT",
+    "CREATE INDEX \"posts_venue_idx\" ON \"posts\" (\"venue\")"
+  ],
+  "file": "migrations/20261219100000_add_venue.sql"
+}
+```
+
+</div>
+
+</RefSection>
+
+<RefSection id="apply">
+
+## Apply a migration plan
+
+<VerbBadge verb="APPLY" signature="xdb schema apply --dir schemas/" />
+
+`Store.Apply` (`xdb schema apply`) executes a single-namespace `xdb.Plan` atomically. If `plan.HasDestructive()` is `true` and `xdb.AllowDestructive` (`--allow-destructive`) is not passed, `Apply` refuses the plan with `ErrDestructiveMigration` (`DESTRUCTIVE_MIGRATION`) before touching storage. `xdb.DryRun` (`--dry-run`) validates the plan and destructive guard without executing DDL.
+
+<ParamList title="Parameters">
+  <Param name="plan / --dir" type="Plan | path" defaultVal='"schemas"'>`xdb.Plan` built by `Store.Plan` in Go, or directory of `*.json` schema files in the CLI.</Param>
+  <Param name="--ns" type="string" defaultVal='""'>Target namespace in the CLI.</Param>
+  <Param name="AllowDestructive / --allow-destructive" type="ApplyOption" defaultVal="false">Permit steps marked `destructive: true` (drops, type changes, strict narrowing, unique indexes on existing tables).</Param>
+  <Param name="DryRun / --dry-run" type="ApplyOption" defaultVal="false">Validate the plan and return `"applied": false` without modifying the store.</Param>
+</ParamList>
+
+<div slot="rail">
+
+<CodeTabs title="Request">
+<div slot="cli">
+
+```bash
+# Validate without writing
+xdb schema apply --dir schemas/ --dry-run -o json
+
+# Apply including destructive steps
+xdb schema apply --dir schemas/ --allow-destructive -o json
+```
+
+</div>
+<div slot="go">
+
+```go
+plan, _ := st.Plan(ctx, "", posts)
+
+// Validate only
+_ = st.Apply(ctx, plan, xdb.DryRun)
+
+// Execute plan (permitting destructive steps)
+_ = st.Apply(ctx, plan, xdb.AllowDestructive)
+```
+
+</div>
+</CodeTabs>
+
+```json
+{
+  "ns": "",
+  "destructive": true,
+  "changes": [
+    {
+      "kind": "drop_field",
+      "schema": "xdb:///posts",
+      "target": "legacy_slug",
+      "detail": "drop field legacy_slug and its data",
+      "destructive": true
+    }
+  ],
+  "sql": [
+    "ALTER TABLE \"posts\" DROP COLUMN \"legacy_slug\""
+  ],
+  "applied": true
+}
+```
+
+</div>
+
+</RefSection>
+
+<RefSection id="renamed-from">
+
+## Rename fields with RenamedFrom
+
+<VerbBadge verb="RENAME" signature='xdb.RenamedFrom("old_name")' />
+
+Without a rename hint, replacing field `headline` with `title` produces a destructive `drop_field` plus `add_field`. Attaching `"renamed_from": "headline"` (`xdb.RenamedFrom("headline")`) emits a non-destructive `rename_field` (`ALTER TABLE ... RENAME COLUMN`). The hint applies only when the new name does not exist yet, the old name exists in the live schema and is omitted from the desired schema, both fields share the exact same `Kind`, and no other field claims the same old name. Once applied, a left-over `renamed_from` hint is ignored on subsequent runs because the old column no longer exists.
+
+<ParamList title="Field option">
+  <Param name="renamed_from / xdb.RenamedFrom" type="string" required>Previous field name matching `[a-z][a-z0-9_]*` and differing from the new field name.</Param>
+</ParamList>
+
+<div slot="rail">
+
+<CodeTabs title="Request">
+<div slot="cli">
+
+```bash
+cat > schemas/posts.json <<'EOF'
+{
+  "name": "posts",
+  "fields": {
+    "title": {
+      "type": "string",
+      "required": true,
+      "renamed_from": "headline"
+    }
+  }
+}
+EOF
+xdb schema diff --dir schemas/ -o json
+```
+
+</div>
+<div slot="go">
+
+```go
+posts := xdb.Schema("posts",
+	xdb.Field("title", xdb.String,
+		xdb.Required,
+		xdb.RenamedFrom("headline"),
+	),
+)
+plan, _ := st.Plan(ctx, "", posts)
+_ = plan.HasDestructive() // false
+```
+
+</div>
+</CodeTabs>
+
+```json
+{
+  "ns": "",
+  "destructive": false,
+  "changes": [
+    {
+      "kind": "rename_field",
+      "schema": "xdb:///posts",
+      "target": "title",
+      "detail": "rename field headline -> title",
+      "destructive": false
+    }
+  ],
+  "sql": [
+    "ALTER TABLE \"posts\" RENAME COLUMN \"headline\" TO \"title\""
+  ]
+}
+```
+
+</div>
+
+</RefSection>
+
+<RefSection id="change-kinds">
+
+## All ChangeKinds
+
+<VerbBadge verb="DIFF" signature="xdb.DiffSchemas(current, desired) []Change" />
+
+`xdb.DiffSchemas` computes the pure semantic `[]xdb.Change` between two `[]SchemaDef` slices independent of any driver. Within each schema (sorted by name), schema-level changes run first, followed by field changes in field name order, then edge changes in edge name order.
+
+<ParamList title="DiffSchemas parameters">
+  <Param name="current" type="[]SchemaDef" required>Existing schemas in the namespace.</Param>
+  <Param name="desired" type="[]SchemaDef" required>Target declarative schemas for the namespace.</Param>
+</ParamList>
+
+| `ChangeKind` | Go constant | Destructive | When emitted |
+| --- | --- | --- | --- |
+| `create_schema` | `xdb.ChangeCreateSchema` | `false` | Creates a new schema table (and `<schema>_edges` when `many` edges exist). |
+| `drop_schema` | `xdb.ChangeDropSchema` | `true` | Drops an omitted schema and all its records and edges. |
+| `alter_schema` | `xdb.ChangeAlterSchema` | `true` if `mode` changes | `true` when changing `strict` vs `kv`; `false` when only `description` changes. |
+| `add_field` | `xdb.ChangeAddField` | `true` if `required` without `default` | `false` when optional or when `required` includes a `default`. |
+| `drop_field` | `xdb.ChangeDropField` | `true` | Drops a field column and its stored values. |
+| `alter_field` | `xdb.ChangeAlterField` | `true` on `kind` change or unbacked `required` | `false` when relaxing `required` or changing `default` or `description`. |
+| `rename_field` | `xdb.ChangeRenameField` | `false` | Renames a field of the same `kind` via `renamed_from` / `xdb.RenamedFrom`. |
+| `add_index` | `xdb.ChangeAddIndex` | `true` if `unique` | `false` for `indexed: true`; `true` for `unique: true`. |
+| `drop_index` | `xdb.ChangeDropIndex` | `false` | Drops an index without altering stored values. |
+| `add_edge` | `xdb.ChangeAddEdge` | `true` if `required` `single` | `false` for `many` edges and optional `single` edges. |
+| `drop_edge` | `xdb.ChangeDropEdge` | `true` | Drops a `single` edge column or all links of a `many` edge. |
+| `alter_edge` | `xdb.ChangeAlterEdge` | `true` on `target`, `cardinality`, or `required` | `false` when relaxing `required` or updating `description`. |
+
+<div slot="rail">
+
+<CodeTabs title="Request">
+<div slot="cli">
+
+```bash
+xdb schema diff --dir schemas/ -o json
+```
+
+</div>
+<div slot="go">
+
+```go
+current := []xdb.SchemaDef{
+	xdb.Schema("posts",
+		xdb.Field("title", xdb.String, xdb.Required),
+	),
+}
+desired := []xdb.SchemaDef{
+	xdb.Schema("posts",
+		xdb.Field("title", xdb.String, xdb.Required),
+		xdb.Field("views", xdb.Int, xdb.Indexed),
+	),
+}
+
+changes := xdb.DiffSchemas(current, desired)
+for _, c := range changes {
+	_ = c.Kind()
+	_ = c.Schema()
+	_ = c.Target()
+	_ = c.Detail()
+	_ = c.Destructive()
+}
+```
+
+</div>
+</CodeTabs>
+
+```json
+{
+  "kind": "add_field",
+  "schema": "xdb:///posts",
+  "target": "views",
+  "detail": "add field views int",
+  "destructive": false
+}
+```
+
+</div>
+
+</RefSection>

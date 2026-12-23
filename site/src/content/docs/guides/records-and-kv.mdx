@@ -1,0 +1,281 @@
+---
+title: Records and KV
+description: Put, patch, read, filter, and batch records across typed tables and KV schemas.
+package: cmd/xdb
+read_when:
+  - You read, write, or query records and individual attributes
+  - You store unstructured preferences or agent state in a KV schema
+  - You coordinate concurrent updates with version checks or atomic transactions
+---
+
+import CodeTabs from "../../../components/docs/CodeTabs.astro";
+import Anatomy from "../../../components/figures/Anatomy.astro";
+import Sequence from "../../../components/figures/Sequence.astro";
+
+In this guide, you write, patch, and delete records and single attributes, store schemaless preferences in KV tables, filter and paginate collections, enforce optimistic concurrency, and commit atomic batches.
+
+Go examples omit error checks for brevity; see the [Errors reference](../reference/errors.mdx) for error handling patterns.
+
+<Anatomy
+  alt="Anatomy of xdb://billing/invoices/inv-42#total showing namespace, schema, record ID, and attribute fragment."
+  caption="addressing records and attributes"
+  groups={[{ id: "record", label: "record URI" }]}
+  parts={[
+    { text: "xdb://", hue: "muted" },
+    { text: "billing", hue: "ns", label: "namespace", sub: "empty = main", group: "record" },
+    { text: "/", hue: "muted", group: "record" },
+    { text: "invoices", hue: "schema", label: "schema", sub: "strict or kv", row: 1, group: "record" },
+    { text: "/", hue: "muted", group: "record" },
+    { text: "inv-42", hue: "id", label: "id", sub: "slashes allowed", group: "record" },
+    { text: "#", hue: "muted" },
+    { text: "total", hue: "attr", label: "attribute", sub: "single field read or delete", row: 1 },
+  ]}
+  size={22}
+/>
+
+Record IDs allow `/` between segments for hierarchical keys such as `files/docs/readme`. See the [URIs reference](../reference/uris.mdx) for path rules.
+
+## 1. Put, patch, and delete records
+
+Use the same three mutation verbs across strict tables and KV schemas:
+
+| CLI | Go | Effect |
+| --- | --- | --- |
+| `xdb put` | `Store.Put` | Creates or replaces the full record, applies field defaults, and increments `_version`. |
+| `xdb patch` | `Store.Patch` | Updates only the attributes present in the payload. Setting an attribute to `null` / `nil` unsets it. |
+| `xdb rm` | `Store.Delete` | Deletes a record (`schema/id`) and cleans up same-namespace links. |
+
+<CodeTabs title="Create, patch, and delete a record">
+<div slot="cli">
+
+```bash
+xdb put --uri posts/p-1 --json '{"title":"Hello","author":"u-1","views":10}'
+xdb patch --uri posts/p-1 --json '{"views":11}'
+xdb rm --uri posts/p-1
+```
+
+</div>
+<div slot="go">
+
+```go
+rec, _ := xdb.NewRecord("posts/p-1",
+	xdb.Attr("title", "Hello"),
+	xdb.Attr("author", "u-1"),
+	xdb.Attr("views", 10),
+)
+_, _ = st.Put(ctx, rec)
+
+patch, _ := xdb.NewRecord("posts/p-1", xdb.Attr("views", 11))
+_, _ = st.Patch(ctx, patch)
+
+_ = st.Delete(ctx, "posts/p-1")
+```
+
+</div>
+</CodeTabs>
+
+In the CLI, `put` and `patch` read payloads from `--json`, `--file <path>`, or `-` (`stdin`) and ignore `_uri`, `_version`, and `_updated` keys in input JSON. See the [Records reference](../reference/records.mdx) and [Records](../../../../../docs/concepts/records.md).
+
+## 2. Read and unset single attributes
+
+Append `#attr` to a record URI to fetch or clear one attribute without reading or rewriting the full record. Unsetting a `required` field or edge fails with `SCHEMA_VIOLATION`.
+
+<CodeTabs title="Read and unset one attribute">
+<div slot="cli">
+
+```bash
+xdb get --uri 'posts/p-1#title'
+xdb rm --uri 'posts/p-1#views'
+```
+
+</div>
+<div slot="go">
+
+```go
+val, _ := st.GetField(ctx, "posts/p-1#title")
+title, _ := val.AsString()
+fmt.Println(val.Kind(), title)
+
+_ = st.DeleteField(ctx, "posts/p-1#views")
+```
+
+</div>
+</CodeTabs>
+
+In JSON mode, `xdb get --uri 'posts/p-1#title'` returns the attribute URI, value kind, and typed value:
+
+```json
+{
+  "uri": "xdb:///posts/p-1#title",
+  "kind": "string",
+  "value": "Hello"
+}
+```
+
+## 3. Store unstructured data in KV schemas
+
+A `kv` schema (`xdb.ModeKV`) compiles to a dedicated SQL key-value table `(id, attr, value, _version, _updated)` and accepts arbitrary attributes, including dotted keys such as `editor.tab_size`. `ModeKV` rejects declared `fields` and `single` edges during schema validation, while still allowing `many` edges in `<schema>_edges`. Calling `patch` on a `kv` schema creates the record if it does not exist yet.
+
+<CodeTabs title="Write and read KV attributes">
+<div slot="cli">
+
+```bash
+xdb schemas create --uri prefs --mode kv
+xdb patch --uri prefs/u-1 --json '{"theme":"dark","editor.tab_size":2,"pinned":["p-1","p-2"]}'
+xdb get --uri prefs/u-1
+xdb get --uri 'prefs/u-1#theme'
+```
+
+</div>
+<div slot="go">
+
+```go
+_ = st.Define(ctx, xdb.Schema("prefs", xdb.ModeKV))
+
+pref, _ := xdb.NewRecord("prefs/u-1",
+	xdb.Attr("theme", "dark"),
+	xdb.Attr("editor.tab_size", 2),
+	xdb.Attr("pinned", json.RawMessage(`["p-1","p-2"]`)),
+)
+_, _ = st.Patch(ctx, pref)
+
+got, _ := st.Get(ctx, "prefs/u-1")
+themeVal, _ := st.GetField(ctx, "prefs/u-1#theme")
+theme, _ := themeVal.AsString()
+fmt.Println(got.Len(), theme)
+```
+
+</div>
+</CodeTabs>
+
+Each value retains its XDB kind (`string`, `int`, `float`, `bool`, or `json`).
+
+## 4. Filter, sort, and paginate
+
+Query records in a schema by combining filter predicates, sort fields (prefix `-` for descending), and `limit` / `offset` pagination. You can filter and sort on declared fields, KV attributes, and the system fields `id`, `_version`, and `_updated`.
+
+<CodeTabs title="Filter and paginate published posts">
+<div slot="cli">
+
+```bash
+xdb ls --uri posts \
+  --filter '{"status":"published","views":{"gte":100}}' \
+  --order -views,id \
+  --limit 20 \
+  --offset 0
+```
+
+</div>
+<div slot="go">
+
+```go
+page, _ := st.List(ctx, "posts",
+	xdb.Eq("status", "published"),
+	xdb.Gte("views", 100),
+	xdb.OrderBy{"-views", "id"},
+	xdb.Limit(20),
+	xdb.Offset(0),
+)
+for item := range page.All() {
+	fmt.Println(item.URI())
+}
+fmt.Println(page.Total(), page.NextOffset())
+```
+
+</div>
+</CodeTabs>
+
+| Operator | JSON syntax | Go builder | Matches |
+| --- | --- | --- | --- |
+| `eq` | `{"status":"open"}` | `xdb.Eq("status", "open")` | Equal to scalar value |
+| `ne` | `{"status":{"ne":"draft"}}` | `xdb.Ne("status", "draft")` | Not equal |
+| `gt`, `gte`, `lt`, `lte` | `{"views":{"gte":100,"lt":5000}}` | `xdb.Gte("views", 100)` | Numeric, string, or RFC 3339 time range |
+| `in` | `{"status":{"in":["open","review"]}}` | `xdb.In("status", "open", "review")` | Equal to any item in the list |
+| `contains` | `{"title":{"contains":"SQL"}}` | `xdb.Contains("title", "SQL")` | Case-sensitive substring match |
+| `starts_with` | `{"title":{"starts_with":"How"}}` | `xdb.StartsWith("title", "How")` | Case-sensitive prefix match |
+| `ends_with` | `{"slug":{"ends_with":"-v2"}}` | `xdb.EndsWith("slug", "-v2")` | Case-sensitive suffix match |
+| `is_null` | `{"views":{"is_null":true}}` | `xdb.IsNull("views", true)` | Absent or `null` (`false` tests presence) |
+| `$and`, `$or`, `$not` | `{"$or":[{"a":1},{"b":2}]}` | `xdb.Or(...)`, `xdb.And(...)`, `xdb.Not(...)` | Boolean combinations |
+
+Filters use SQL three-valued logic on every backend: comparing a missing or `null` attribute with `ne` or `$not` evaluates to unknown and does not match. Use `is_null` to test missing values. Pass `-o ndjson` in the CLI to stream one record per line, or `xdb.FilterJSON(raw)` in Go to pass raw JSON filters. See the [Filters reference](../reference/filters.mdx) and [Filters](../../../../../docs/concepts/filters.md).
+
+## 5. Guard concurrent writes with version checks
+
+Every record starts at `_version` 1 on its first write and increments by 1 on each `put` or `patch`. Pass `--if-version` or `xdb.IfVersion` on writes and deletes for compare-and-swap concurrency.
+
+<Sequence
+  alt="Agent A and Agent B both read version 3 of posts/p-1. Agent A writes with if-version 3 and advances the record to version 4. Agent B writes with if-version 3, receives CONFLICT, re-reads version 4, and succeeds on retry."
+  caption="optimistic concurrency"
+  actors={[{ name: "agent A" }, { name: "agent B" }, { name: "posts/p-1", mono: true }]}
+  messages={[
+    { from: 2, to: 0, label: "get · _version 3", hue: "muted" },
+    { from: 2, to: 1, label: "get · _version 3", hue: "muted" },
+    { from: 0, to: 2, label: "patch --if-version 3", result: ["ok -> 4", "attr"] },
+    { from: 1, to: 2, label: "patch --if-version 3", result: ["CONFLICT", "val"] },
+    { from: 2, to: 1, label: "get · _version 4", hue: "muted" },
+    { from: 1, to: 2, label: "patch --if-version 4", result: ["ok -> 5", "attr"] },
+  ]}
+  foot="each check and write runs in one SQL statement"
+/>
+
+<CodeTabs title="Write only if the stored version matches">
+<div slot="cli">
+
+```bash
+xdb patch --uri posts/p-1 --if-version 3 --json '{"title":"Updated"}'
+```
+
+</div>
+<div slot="go">
+
+```go
+patch, _ := xdb.NewRecord("posts/p-1", xdb.Attr("title", "Updated"))
+_, _ = st.Patch(ctx, patch, xdb.IfVersion(3))
+```
+
+</div>
+</CodeTabs>
+
+See [Versioning](../../../../../docs/concepts/versioning.md) for concurrency guarantees across SQLite and Postgres.
+
+## 6. Run atomic batches and transactions
+
+Group multiple record and edge mutations into a single atomic transaction with `xdb batch` in the CLI or `Store.Tx` in Go. If any step fails validation or hits a version conflict, the entire transaction rolls back.
+
+<CodeTabs title="Commit records and links atomically">
+<div slot="cli">
+
+```bash
+cat <<'EOF' | xdb batch -
+{"op":"put","uri":"posts/p-1","data":{"title":"Hello","author":"u-1"}}
+{"op":"patch","uri":"posts/p-1","data":{"views":1},"if_version":1}
+{"op":"link","src":"posts/p-1","edge":"tags","dst":"tags/go","props":{"featured":true}}
+{"op":"delete","uri":"posts/p-old"}
+EOF
+```
+
+</div>
+<div slot="go">
+
+```go
+_ = st.Tx(ctx, "", func(tx *xdb.Tx) error {
+	rec, _ := xdb.NewRecord("posts/p-1",
+		xdb.Attr("title", "Hello"),
+		xdb.Attr("author", "u-1"),
+	)
+	_, _ = tx.Put(ctx, rec)
+
+	patch, _ := xdb.NewRecord("posts/p-1", xdb.Attr("views", 1))
+	_, _ = tx.Patch(ctx, patch, xdb.IfVersion(1))
+
+	_ = tx.Link(ctx, "posts/p-1", "tags", "tags/go",
+		xdb.Props{xdb.Attr("featured", true)},
+	)
+	return tx.Delete(ctx, "posts/p-old")
+})
+```
+
+</div>
+</CodeTabs>
+
+Because each namespace is an isolated database, all operations in a batch or `Store.Tx` call must target the same namespace; crossing namespaces returns `CROSS_NAMESPACE_TX` (`xdb.ErrCrossNamespaceTx`).

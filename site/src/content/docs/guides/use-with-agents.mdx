@@ -1,134 +1,123 @@
 ---
 title: Use XDB from an agent
-description: Discover the CLI at runtime, parse its errors, and pipe JSON between commands.
-package: cmd/xdb/cli
+description: Discover commands and live schemas with xdb describe, pass explicit flags, pipe JSON and NDJSON, and handle structured errors.
+package: cmd/xdb
 read_when:
-  - You give an agent access to the xdb CLI
-  - You write a script that parses the output of xdb
+  - You give an AI agent or shell script direct access to the xdb CLI
+  - You parse structured JSON output and error codes from xdb
 ---
 
 import Anatomy from "../../../components/figures/Anatomy.astro";
 import Pipe from "../../../components/figures/Pipe.astro";
-import { grammar } from "../../../figures/parts";
 
-Each resource command has the same grammar:
+In this guide, you configure an AI agent or automation script to self-discover CLI commands and live schemas with `xdb describe`, map an unfamiliar store, invoke verbs with unambiguous flags, pipe JSON and atomic NDJSON batches, and branch on structured `stderr` error codes.
 
-```
-xdb <resource> <action> <URI> [--filter CEL] [--fields MASK] [--json|--file|-] [-o FMT]
-```
+## 1. Discover commands and live schemas with `xdb describe`
 
-<Anatomy alt="The CLI grammar, xdb resource action URI with filter, fields, payload and output flags, each annotated." caption="the grammar" parts={grammar} size={18} />
-
-## Discover the CLI
-
-`xdb context` prints the CLI guide as Markdown. `xdb describe` returns structured reference data.
+`xdb` opens the SQLite or Postgres store directly on every call with no daemon check or external docs lookup. Run `xdb describe` to read machine-readable reference tables on a terminal or structured JSON on a pipe:
 
 ```bash
-xdb context                                  # the CLI guide
-xdb describe --actions                       # the actions on each resource
-xdb describe records.create                  # the parameters of one action
-xdb describe --uri xdb://com.example/posts   # the live schema
-xdb describe --filter                        # CEL operators and functions
-xdb describe --errors                        # the error codes
-xdb describe --value-types                   # the value types
+xdb describe                       # list all describe topics
+xdb describe commands              # full command tree with usage and summaries
+xdb describe links                 # flags and defaults of a specific command
+xdb describe schema                # declarative JSON schema keys and options
+xdb describe types                 # value types, JSON wire forms, and SQL columns
+xdb describe filters               # JSON query operators and examples
+xdb describe batch                 # NDJSON line shapes for xdb batch
+xdb describe errors                # error codes and exit codes
+xdb describe --uri posts           # live schema definition from the store
 ```
 
-The CLI also contains skills: Markdown recipes for `getting-started`, `bulk-data`, `query-and-filter`, and `schema-evolution`. The skills are in the binary, so they work offline.
+## 2. Map an unfamiliar store
+
+When an agent enters a workspace with an existing store, run four read-only commands to inspect namespaces, schemas, field definitions, and sample rows:
 
 ```bash
-xdb skills                  # list the skills
-xdb skills get bulk-data    # print one skill
+xdb namespaces ls                          # or: xdb ls
+xdb schemas ls --ns billing                # or: xdb ls --uri xdb://billing
+xdb describe --uri xdb://billing/invoices  # fields, types, defaults, and edges
+xdb ls --uri xdb://billing/invoices --limit 5
 ```
 
-## Parse errors
+Pass `--store <path|dsn>` or export `XDB_STORE` to target a project-local `./data` directory instead of `~/.xdb/data`. See the [URIs reference](../reference/uris.mdx) for namespace and record addressing.
 
-Each error has the same shape in each output format:
+## 3. Pass explicit flags in tool calls
 
-```json
-{
-  "code": "NOT_FOUND",
-  "message": "[xdb/api] records.get xdb://com.example/posts/nope: [xdb/core] not found",
-  "resource": "records",
-  "action": "get",
-  "uri": "xdb://com.example/posts/nope",
-  "hint": "try: xdb records list xdb://com.example/posts"
-}
-```
+Interactive shells accept positional shorthand (`xdb get posts/p-1`, `xdb link posts/p-1 tags tags/go`). In agent tool calls and scripts, pass explicit disambiguating flags (`--uri`, `--src`, `--edge`, `--dst`, `--ns`, `--dir`, `--json`, `--file`):
 
-The exit code gives the class of the error:
-
-| Exit code | Meaning |
-| --- | --- |
-| `0` | Success |
-| `1` | Application error: `NOT_FOUND`, `ALREADY_EXISTS`, `CONFLICT`, `SCHEMA_VIOLATION`, or `NOT_IMPLEMENTED` |
-| `2` | Connection error |
-| `3` | Invalid argument |
-| `4` | Internal error |
-
-[Errors](../../../../../docs/concepts/errors.md) explains each code.
-
-## Pipe JSON
-
-On a terminal, the default output is a table. In a pipe, the default output is JSON. `-o` selects `json`, `ndjson`, `table`, or `yaml`.
-
-`-` reads the URI or the payload from stdin:
-
-```bash
-echo '{"title":"Hello"}' | xdb records create xdb://com.example/posts/p-1 -
-xdb records get xdb://com.example/posts/p-1 | jq -r .title
-```
-
-<Pipe
-  alt="echo pipes JSON into xdb records create, which pipes JSON into jq or xdb batch."
-  caption="json in, json out"
-  steps={[
-    { line: ["echo '{\"title\":\"t\"}'"] },
-    { line: ["xdb records create <uri> -"], accent: true },
-    { line: ["jq  |  xdb batch -"] },
+<Anatomy
+  alt="Anatomy of an explicit CLI command: xdb ls --uri posts --filter JSON --order -_updated -o json."
+  caption="explicit flag grammar"
+  parts={[
+    { text: "xdb " },
+    { text: "ls", hue: "accent", label: "verb", sub: "get · ls · put · patch · rm · link · walk" },
+    { text: " " },
+    { text: "--uri posts", hue: "schema", label: "target URI", sub: "explicit flag or positional", row: 1 },
+    { text: " " },
+    { text: "--filter '{...}'", hue: "ns", label: "JSON filter", sub: "no custom DSL" },
+    { text: " " },
+    { text: "--order -_updated", hue: "attr", label: "sort", sub: "- prefix = DESC", row: 1 },
+    { text: " " },
+    { text: "-o json", hue: "muted", label: "output", sub: "table on tty, json on pipe" },
   ]}
-  joints={["stdin as -", "JSON on a pipe"]}
+  size={18}
 />
 
-`xdb batch` reads one operation from each line of NDJSON:
-
 ```bash
-echo '{"op":"records.upsert","uri":"xdb://com.example/posts/p-2","data":{"title":"Hi"}}' | xdb batch -
+xdb get --uri posts/p-1 --expand author
+xdb link --src posts/p-1 --edge tags --dst tags/go --json '{"confidence":0.95}'
+xdb links --uri tags/go --edge posts.tags --in --include-records
 ```
 
-A batch is atomic on the `sqlite` and `memory` backends. On the `fs` and `redis` backends, pass `--non-atomic`.
+Mixing a flag and a positional argument for the same slot (for example passing both `--uri` and a positional URI) exits immediately with code `2` so malformed invocations never guess intent.
 
-## Use the aliases
+## 4. Pipe JSON and commit atomic NDJSON batches
 
-An alias selects the resource from the depth of the URI. Aliases make shell commands shorter. In a script, the full form is easier to read.
+On a terminal, `xdb` prints aligned tables. Whenever `stdout` is a pipe, `xdb` switches to JSON automatically (override with `-o json`, `-o ndjson`, or `-o table`).
 
-| Alias | Runs |
-| --- | --- |
-| `xdb get <uri>` | `get` on the namespace, schema, or record |
-| `xdb ls [uri]` | `list`. Without a URI, it lists the namespaces. |
-| `xdb put <uri>` | `records upsert` |
-| `xdb rm <uri> --force` | `delete` on the record or schema |
-| `xdb make-schema <uri>` | `schemas create` |
+Pass `-` to read input JSON from `stdin`. Because `put` and `patch` ignore `_uri`, `_version`, and `_updated`, you can pipe `xdb get` through `jq` back into `xdb put`:
 
-## Find the stored data
-
-To find all the data, start at the namespaces:
+<Pipe
+  alt="xdb get pipes record JSON into jq, which pipes the modified JSON into xdb put with stdin token -."
+  caption="json in, json out"
+  steps={[
+    { line: ["xdb get --uri posts/p-1"] },
+    { line: ["jq '.status = \"published\"'"] },
+    { line: ["xdb put --uri posts/p-1 -"], accent: true },
+  ]}
+  joints={["JSON on a pipe", "stdin as -"]}
+/>
 
 ```bash
-xdb namespaces list
-xdb namespaces get xdb://com.example
-xdb records list xdb://com.example
+xdb get --uri posts/p-1 | jq '.status = "published"' | xdb put --uri posts/p-1 -
 ```
 
-`namespaces get` returns the schemas in the namespace:
+To commit multiple records and links atomically, stream NDJSON lines into `xdb batch -`:
+
+```bash
+cat <<'EOF' | xdb batch -
+{"op":"put","uri":"posts/p-2","data":{"title":"Agent summary","author":"u-1"}}
+{"op":"link","src":"posts/p-2","edge":"tags","dst":"tags/ai","props":{"source":"agent"}}
+{"op":"patch","uri":"prefs/agent-1","data":{"last_run":"2026-12-19T10:00:00Z"}}
+EOF
+```
+
+`xdb batch` validates every line before opening the single-namespace transaction and rolls back all changes if any step fails. See the [Records reference](../reference/records.mdx) and [Filters reference](../reference/filters.mdx) for batch shapes and query operators.
+
+## 5. Branch on structured errors and exit codes
+
+Every error writes one compact JSON object to `stderr` regardless of `-o`:
 
 ```json
-{ "namespace": "com.example", "schemas": ["xdb://com.example/posts"], "total_schemas": 1 }
+{"code":"SCHEMA_VIOLATION","message":"required field \"title\" is missing","uri":"xdb:///posts/p-2"}
 ```
 
-## Check the daemon
+When an actionable recovery exists (such as `--allow-destructive` on `DESTRUCTIVE_MIGRATION` or `xdb describe commands` on invalid flags), the payload includes `"hint"`.
 
-The CLI sends each command to the daemon. `xdb daemon status` exits with code 2 when the daemon is stopped, so a script can stop before the first command:
+| Exit code | Meaning | Error codes |
+| --- | --- | --- |
+| `0` | Success | None |
+| `1` | Store or validation error | `NOT_FOUND`, `ALREADY_EXISTS`, `CONFLICT`, `UNIQUE_VIOLATION`, `SCHEMA_VIOLATION`, `INVALID_ARGUMENT`, `CROSS_NAMESPACE_TX`, `DESTRUCTIVE_MIGRATION`, `UNSUPPORTED`, `NOT_IMPLEMENTED`, `INTERNAL` |
+| `2` | Command-line usage error | `INVALID_ARGUMENT` (unknown command or flag, wrong argument count, mixed flags and positional args) |
 
-```bash
-xdb daemon status --quiet && xdb records list xdb://com.example/posts
-```
+See the [Errors reference](../reference/errors.mdx) and [Errors](../../../../../docs/concepts/errors.md) for recovery patterns on every code.

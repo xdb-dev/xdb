@@ -57,25 +57,9 @@ header.header {
   color: var(--ink);
 }
 .site-title img {
-  width: 100px;
+  width: auto;
   height: 30px;
   flex-shrink: 0;
-}
-
-/* The same tagline as the logo on the landing page. */
-.site-title::after {
-  content: "think in tuples";
-  margin-left: 0.6rem;
-  font-family: var(--hand);
-  font-weight: 400;
-  font-size: 0.9rem;
-  letter-spacing: 0;
-  color: var(--accent);
-}
-@media (max-width: 40rem) {
-  .site-title::after {
-    display: none;
-  }
 }
 
 site-search button[data-open-modal] {
@@ -293,4 +277,240 @@ site-search button[data-open-modal]:hover {
 /* ---------- code ---------- */
 .expressive-code .frame {
   box-shadow: none;
+}
+
+/* ---------- global CLI | Go surface panes ---------- */
+html:not([data-xdb-surface="go"]) [data-pane="go"] {
+  display: none !important;
+}
+html[data-xdb-surface="go"] [data-pane="cli"] {
+  display: none !important;
+}
+
+/* ---------- Stripe-style two-column reference layout ---------- */
+body:has(.ref-section) {
+  --sl-content-width: 74rem;
+}
+
+@media (min-width: 72rem) {
+  body:has(.ref-section) .right-sidebar-container {
+    display: none;
+  }
+  :root[data-has-sidebar][data-has-toc] body:has(.ref-section) .main-pane {
+    width: 100%;
+    --sl-content-margin-inline: auto;
+  }
+}
+
+.sl-markdown-content > .ref-section {
+  margin-top: 0;
+}
+.sl-markdown-content > .ref-section:first-child {
+  padding-top: 0.5rem;
+  border-top: 0;
+}
+.ref-prose > :first-child,
+.ref-prose > .sl-heading-wrapper:first-child h2 {
+  margin-top: 0;
+}
+.ref-prose h2:not(:where(.not-content *)),
+.ref-prose .sl-heading-wrapper h2:not(:where(.not-content *)) {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
+}
+.ref-prose > .xdb-verb-badge + :is(h2, h3, .sl-heading-wrapper) {
+  margin-top: 0.65rem;
+}
+.ref-prose > :is(h2, h3, .sl-heading-wrapper) + .xdb-verb-badge {
+  margin-top: 0.55rem;
+}
+.sl-markdown-content > .xdb-code-tabs {
+  margin-block: 1.25rem;
+}
+
+/* ---------- dark Stripe code cards (.xdb-code-tabs and .ref-rail) ---------- */
+:is(.xdb-code-tabs, .ref-rail) .expressive-code {
+  margin: 0;
+  --ec-codeBg: #181a20;
+  --ec-codeFg: #e6edf3;
+  --ec-brdCol: #2b2f3a;
+  --ec-gtrFg: #6e7681;
+  --ec-gtrBrdCol: #2b2f3a;
+  --ec-frm-edBg: #181a20;
+  --ec-frm-trmBg: #181a20;
+  --ec-frm-edTabBarBg: #21242d;
+  --ec-frm-edTabBarBrdCol: #2b2f3a;
+  --ec-frm-edTabBarBrdBtmCol: #2b2f3a;
+  --ec-frm-edActTabBg: #21242d;
+  --ec-frm-edActTabFg: #9aa2b2;
+  --ec-frm-edActTabIndBtmCol: transparent;
+  --ec-frm-trmTtbBg: #21242d;
+  --ec-frm-trmTtbFg: #9aa2b2;
+  --ec-frm-trmTtbDotsFg: #9aa2b2;
+  --ec-frm-trmTtbDotsOpa: 0.35;
+  --ec-frm-trmTtbBrdBtmCol: #2b2f3a;
+  --ec-frm-inlBtnFg: #c9d1d9;
+  --ec-frm-inlBtnBg: #ffffff;
+  --ec-frm-inlBtnBrd: #6e7681;
+  --ec-sbThumbCol: rgba(255, 255, 255, 0.16);
+  --ec-sbThumbHoverCol: rgba(255, 255, 255, 0.28);
+}
+
+.xdb-code-tabs .expressive-code .frame {
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  --code-background: #181a20;
+  --button-spacing: 0.45rem;
+}
+.xdb-code-tabs .expressive-code .frame .header {
+  display: none !important;
+}
+.xdb-code-tabs .expressive-code pre {
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  background: #181a20;
+}
+
+.ref-rail .expressive-code:not(:where(.xdb-code-tabs *)) .frame {
+  border: 1px solid #2b2f3a;
+  border-radius: 8px;
+  overflow: hidden;
+  background: #181a20;
+  box-shadow: none;
+  --code-background: #181a20;
+}
+.ref-rail .expressive-code:not(:where(.xdb-code-tabs *)) .frame:is(.has-title, .is-terminal) .header {
+  background: #21242d;
+  border: 0;
+  border-bottom: 1px solid #2b2f3a;
+  border-radius: 0;
+  padding: 0.42rem 0.9rem;
+  justify-content: flex-start;
+}
+.ref-rail .expressive-code:not(:where(.xdb-code-tabs *)) .frame.is-terminal .header::before,
+.ref-rail .expressive-code:not(:where(.xdb-code-tabs *)) .frame.is-terminal .header::after,
+.ref-rail .expressive-code:not(:where(.xdb-code-tabs *)) .frame.has-title:not(.is-terminal) .header::before,
+.ref-rail .expressive-code:not(:where(.xdb-code-tabs *)) .frame.has-title:not(.is-terminal) .title::after {
+  display: none;
+}
+.ref-rail .expressive-code:not(:where(.xdb-code-tabs *)) .frame.has-title:not(.is-terminal) .title {
+  background: transparent;
+  color: #9aa2b2;
+  border: 0;
+  padding: 0;
+  font-family: var(--mono);
+  font-size: 0.73rem;
+  font-weight: 500;
+}
+.ref-rail .xdb-code-tabs + .expressive-code .frame:not(.has-title):not(.is-terminal) {
+  --button-spacing: 2.35rem;
+}
+.ref-rail .xdb-code-tabs + .expressive-code .frame:not(.has-title):not(.is-terminal) .header {
+  display: flex;
+  align-items: center;
+  background: #21242d;
+  border: 0;
+  border-bottom: 1px solid #2b2f3a;
+  border-radius: 0;
+  padding: 0.42rem 0.9rem;
+}
+.ref-rail .xdb-code-tabs + .expressive-code .frame:not(.has-title):not(.is-terminal) .header::after {
+  content: "Response";
+  font-family: var(--mono);
+  font-size: 0.73rem;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  color: #9aa2b2;
+}
+.ref-rail .expressive-code:not(:where(.xdb-code-tabs *)) .frame pre {
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  background: #181a20;
+}
+
+:is(.xdb-code-tabs, .ref-rail) pre:not(:where(.expressive-code *)) {
+  margin: 0;
+  padding: 0.85rem 1rem;
+  background: #181a20;
+  color: #e6edf3;
+  border: 0;
+  font-family: var(--mono);
+  font-size: 0.8rem;
+  line-height: 1.65;
+  overflow-x: auto;
+}
+
+/* Lift github-light Shiki tokens onto crisp GitHub-Dark hues inside dark cards */
+:is(.xdb-code-tabs, .ref-rail) .expressive-code .ec-line span[style^="--"] {
+  color: oklch(from var(--0) clamp(0.76, calc(1.08 - l), 0.92) min(c, 0.16) h);
+}
+:is(.xdb-code-tabs, .ref-rail) .expressive-code .ec-line :is(
+  span[style*="--0:#24292e" i],
+  span[style*="--0:#1b1f23" i],
+  span[style*="--0:#2f363d" i],
+  span[style*="--0:#444d56" i]
+) {
+  color: #e6edf3;
+}
+:is(.xdb-code-tabs, .ref-rail) .expressive-code .ec-line :is(
+  span[style*="--0:#032f62" i],
+  span[style*="--0:#044289" i]
+) {
+  color: #a5d6ff;
+}
+:is(.xdb-code-tabs, .ref-rail) .expressive-code .ec-line :is(
+  span[style*="--0:#005cc5" i],
+  span[style*="--0:#0366d6" i],
+  span[style*="--0:#2188ff" i]
+) {
+  color: #79c0ff;
+}
+:is(.xdb-code-tabs, .ref-rail) .expressive-code .ec-line :is(
+  span[style*="--0:#6f42c1" i],
+  span[style*="--0:#5a32a3" i]
+) {
+  color: #d2a8ff;
+}
+:is(.xdb-code-tabs, .ref-rail) .expressive-code .ec-line :is(
+  span[style*="--0:#d73a49" i],
+  span[style*="--0:#bf3441" i],
+  span[style*="--0:#cb2431" i],
+  span[style*="--0:#b31d28" i]
+) {
+  color: #ff7b72;
+}
+:is(.xdb-code-tabs, .ref-rail) .expressive-code .ec-line :is(
+  span[style*="--0:#e36209" i],
+  span[style*="--0:#ae4b07" i],
+  span[style*="--0:#b08800" i],
+  span[style*="--0:#dbab09" i]
+) {
+  color: #ffa657;
+}
+:is(.xdb-code-tabs, .ref-rail) .expressive-code .ec-line :is(
+  span[style*="--0:#22863a" i],
+  span[style*="--0:#138934" i],
+  span[style*="--0:#159739" i],
+  span[style*="--0:#24943e" i],
+  span[style*="--0:#28a745" i]
+) {
+  color: #7ee787;
+}
+:is(.xdb-code-tabs, .ref-rail) .expressive-code .ec-line :is(
+  span[style*="--0:#1b7c83" i],
+  span[style*="--0:#3192aa" i]
+) {
+  color: #76e3ea;
+}
+:is(.xdb-code-tabs, .ref-rail) .expressive-code .ec-line :is(
+  span[style*="--0:#6a737d" i],
+  span[style*="--0:#616972" i],
+  span[style*="--0:#586069" i],
+  span[style*="--0:#959da5" i]
+) {
+  color: #8b949e;
 }

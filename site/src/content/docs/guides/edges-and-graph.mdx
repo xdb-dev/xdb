@@ -1,0 +1,306 @@
+---
+title: Edges and graph queries
+description: Model single foreign keys, many-to-many edges with properties, polymorphic cross-namespace links, backlinks, and cycle-safe graph walks.
+package: cmd/xdb
+read_when:
+  - You model relationships between records
+  - You query outbound neighbors, inbound backlinks, or multi-hop dependency graphs
+  - You link records across schemas or namespaces
+---
+
+import CodeTabs from "../../../components/docs/CodeTabs.astro";
+import Flow from "../../../components/figures/Flow.astro";
+
+In this guide, you declare single, many, and polymorphic edges on a schema, expand foreign keys inline on read, attach typed properties to links, query outbound neighbors and inbound backlinks, and walk multi-hop dependency graphs.
+
+Go examples omit error checks for brevity; see the [Errors reference](../reference/errors.mdx) for error handling patterns.
+
+<Flow
+  alt="Single, typed many, and polymorphic edges declared on a posts schema compile to either an author_id foreign-key column on posts or rows in posts_edges."
+  caption="edge storage mapping"
+  from={[
+    { title: "single edge", code: [[["author -> users", "schema"]]], sub: "1:1 or N:1" },
+    { title: "many edge", code: [[["tags -> tags", "schema"]]], sub: "M:N with props" },
+    { title: "polymorphic edge", code: [[["mentions -> *", "ns"]]], sub: "any schema or namespace" },
+  ]}
+  center={{ title: "posts schema", sub: ["declared in edges"] }}
+  to={[
+    { title: "posts.author_id", sub: "FOREIGN KEY REFERENCES users(id)", hue: "accent" },
+    { title: "posts_edges", code: [[["(src, rel, dst, props)", "muted"]]], sub: "indexed on (rel, dst)", hue: "accent" },
+  ]}
+  note="single edges expand inline on get and ls; many edges traverse with links and walk"
+/>
+
+## 1. Declare edges on a schema
+
+Declare outgoing edges on the source schema. Choose `single` for foreign-key columns, `many` (default) for typed many-to-many links, or `"*"` for polymorphic links to any schema or namespace.
+
+<CodeTabs title="Define schemas with single, many, and polymorphic edges">
+<div slot="cli">
+
+```bash
+xdb schemas create --uri users --json '{
+  "fields": { "name": { "type": "string", "required": true } }
+}'
+
+xdb schemas create --uri tags --json '{
+  "fields": { "label": { "type": "string", "required": true } }
+}'
+
+xdb schemas create --uri posts --json '{
+  "fields": {
+    "title": { "type": "string", "required": true }
+  },
+  "edges": {
+    "author":   { "target": "users", "cardinality": "single", "required": true },
+    "tags":     { "target": "tags", "cardinality": "many" },
+    "mentions": { "target": "*" }
+  }
+}'
+```
+
+</div>
+<div slot="go">
+
+```go
+_ = st.Define(ctx, xdb.Schema("users",
+	xdb.Field("name", xdb.String, xdb.Required),
+))
+_ = st.Define(ctx, xdb.Schema("tags",
+	xdb.Field("label", xdb.String, xdb.Required),
+))
+_ = st.Define(ctx, xdb.Schema("posts",
+	xdb.Field("title", xdb.String, xdb.Required),
+	xdb.Edge("author", "users", xdb.Single, xdb.Required),
+	xdb.Edge("tags", "tags", xdb.Many),
+	xdb.Edge("mentions", "*"),
+))
+```
+
+</div>
+</CodeTabs>
+
+- `single` edges store at most one target ID in `<edge>_id` (`author_id`) with an index and a SQL foreign key to `<target>(id)` in the same namespace. Only a `single` edge can be `required`, and a `single` edge cannot target `*`.
+- `many` edges store any number of links in `<schema>_edges` (`posts_edges`) with optional JSON properties.
+- `*` targets allow a `many` edge to point to records in any schema or namespace.
+
+See the [Edges reference](../reference/edges.mdx) and [Edges](../../../../../docs/concepts/edges.md) for validation and cascade rules.
+
+## 2. Write and expand single edges
+
+Write a `single` edge by setting its attribute to the target record ID on `put` or `patch`. Pass `--expand` or `xdb.Expand` on `get` or `ls` (`Get`, `GetMany`, `List`) to hydrate target records inline in batched queries.
+
+<CodeTabs title="Write and expand a single edge">
+<div slot="cli">
+
+```bash
+xdb put --uri users/u-1 --json '{"name":"Ada"}'
+xdb put --uri posts/p-1 --json '{"title":"First principles","author":"u-1"}'
+xdb get --uri posts/p-1 --expand author
+xdb ls --uri posts --expand author
+```
+
+</div>
+<div slot="go">
+
+```go
+user, _ := xdb.NewRecord("users/u-1", xdb.Attr("name", "Ada"))
+_, _ = st.Put(ctx, user)
+
+post, _ := xdb.NewRecord("posts/p-1",
+	xdb.Attr("title", "First principles"),
+	xdb.Attr("author", "u-1"),
+)
+_, _ = st.Put(ctx, post)
+
+hydrated, _ := st.Get(ctx, "posts/p-1", xdb.Expand{"author"})
+author, _ := hydrated.Get("author")
+fmt.Println(author.String())
+```
+
+</div>
+</CodeTabs>
+
+Hydrated `single` edges return an inline JSON object containing `id` and the target record's attributes:
+
+```json
+{
+  "_uri": "xdb:///posts/p-1",
+  "_version": 1,
+  "_updated": "2026-12-19T10:00:00Z",
+  "author": {
+    "id": "u-1",
+    "name": "Ada"
+  },
+  "title": "First principles"
+}
+```
+
+Pass multiple edge names (`--expand author,editor` or `xdb.Expand{"author", "editor"}`) to hydrate several `single` edges in one read.
+
+## 3. Link and unlink many edges with properties
+
+Create or update `many` edges with `xdb link` / `Store.Link`, and attach optional properties. Re-linking an existing `(src, edge, dst)` triple replaces its properties and updates `_updated` in place.
+
+<CodeTabs title="Create, annotate, and remove many edges">
+<div slot="cli">
+
+```bash
+xdb put --uri tags/go --json '{"label":"Go"}'
+xdb put --uri tags/sql --json '{"label":"SQL"}'
+
+xdb link --src posts/p-1 --edge tags --dst tags/go --json '{"pinned":true,"order":1}'
+xdb link --src posts/p-1 --edge tags --dst tags/sql
+xdb unlink --src posts/p-1 --edge tags --dst tags/sql
+```
+
+</div>
+<div slot="go">
+
+```go
+goTag, _ := xdb.NewRecord("tags/go", xdb.Attr("label", "Go"))
+sqlTag, _ := xdb.NewRecord("tags/sql", xdb.Attr("label", "SQL"))
+_, _ = st.Put(ctx, goTag)
+_, _ = st.Put(ctx, sqlTag)
+
+_ = st.Link(ctx, "posts/p-1", "tags", "tags/go",
+	xdb.Props{xdb.Attr("pinned", true), xdb.Attr("order", 1)},
+)
+_ = st.Link(ctx, "posts/p-1", "tags", "tags/sql")
+_ = st.Unlink(ctx, "posts/p-1", "tags", "tags/sql")
+```
+
+</div>
+</CodeTabs>
+
+Deleting a record removes its outgoing `many` edges and all same-namespace `many` edges pointing to it.
+
+## 4. Link across schemas and namespaces with `*`
+
+Point a polymorphic edge (`"target": "*"`) at any record URI in the same namespace or in another namespace database.
+
+<CodeTabs title="Create polymorphic and cross-namespace links">
+<div slot="cli">
+
+```bash
+xdb link --src posts/p-1 --edge mentions --dst users/u-1
+xdb link --src posts/p-1 --edge mentions --dst xdb://billing/invoices/inv-42
+```
+
+</div>
+<div slot="go">
+
+```go
+_ = st.Link(ctx, "posts/p-1", "mentions", "users/u-1")
+_ = st.Link(ctx, "posts/p-1", "mentions", "xdb://billing/invoices/inv-42")
+```
+
+</div>
+</CodeTabs>
+
+Same-namespace polymorphic links clean up automatically when the target record is deleted. Cross-namespace targets live in a separate database and act as weak references without cross-database cascade; see [Namespaces](../../../../../docs/concepts/namespaces.md).
+
+## 5. Query outbound neighbors and inbound backlinks
+
+List outbound links with `xdb links` / `Store.Neighbors`, and inbound backlinks with `--in` / `Store.Backlinks`. Qualify inbound edges as `<schema>.<edge>`, or `<ns>/<schema>.<edge>` across namespaces (`/<schema>.<edge>` for the default namespace).
+
+<CodeTabs title="List neighbors and backlinks with filters">
+<div slot="cli">
+
+```bash
+xdb links --uri posts/p-1 --edge tags
+xdb links --uri posts/p-1 --edge tags --include-records --filter '{"label":"Go"}'
+xdb links --uri tags/go --edge posts.tags --in --include-records
+xdb links --uri xdb://billing/invoices/inv-42 --edge /posts.mentions --in
+```
+
+</div>
+<div slot="go">
+
+```go
+links, _ := st.Neighbors(ctx, "posts/p-1", "tags")
+
+hydratedLinks, _ := st.Neighbors(ctx, "posts/p-1", "tags",
+	xdb.IncludeRecords,
+	xdb.Eq("label", "Go"),
+)
+for link := range hydratedLinks.All() {
+	rec, _ := link.Record()
+	fmt.Println(link.Dst(), rec.Version())
+}
+
+backlinks, _ := st.Backlinks(ctx, "tags/go", "posts.tags", xdb.IncludeRecords)
+crossLinks, _ := st.Backlinks(ctx, "xdb://billing/invoices/inv-42", "/posts.mentions")
+fmt.Println(links.Total(), backlinks.Total(), crossLinks.Total())
+```
+
+</div>
+</CodeTabs>
+
+Without `--include-records` (`xdb.IncludeRecords`), filters and sort order evaluate against edge `props`. With `--include-records`, filters and sort order evaluate against the linked record's fields; see the [Filters reference](../reference/filters.mdx).
+
+## 6. Walk multi-hop graphs
+
+Traverse recursive relationships such as task blockers or document citations with `xdb walk` / `Store.Walk`.
+
+<CodeTabs title="Traverse a cyclic dependency graph">
+<div slot="cli">
+
+```bash
+xdb schemas create --uri tasks --json '{
+  "fields": { "title": { "type": "string", "required": true } },
+  "edges":  { "blocks": { "target": "tasks" } }
+}'
+
+xdb put --uri tasks/t-1 --json '{"title":"Schema"}'
+xdb put --uri tasks/t-2 --json '{"title":"SQL engine"}'
+xdb put --uri tasks/t-3 --json '{"title":"CLI"}'
+
+xdb link --src tasks/t-1 --edge blocks --dst tasks/t-2
+xdb link --src tasks/t-2 --edge blocks --dst tasks/t-3
+xdb link --src tasks/t-3 --edge blocks --dst tasks/t-1
+
+xdb walk --uri tasks/t-1 --edge blocks --depth 5
+```
+
+</div>
+<div slot="go">
+
+```go
+_ = st.Define(ctx, xdb.Schema("tasks",
+	xdb.Field("title", xdb.String, xdb.Required),
+	xdb.Edge("blocks", "tasks"),
+))
+
+for _, item := range [][2]string{
+	{"tasks/t-1", "Schema"},
+	{"tasks/t-2", "SQL engine"},
+	{"tasks/t-3", "CLI"},
+} {
+	rec, _ := xdb.NewRecord(item[0], xdb.Attr("title", item[1]))
+	_, _ = st.Put(ctx, rec)
+}
+
+_ = st.Link(ctx, "tasks/t-1", "blocks", "tasks/t-2")
+_ = st.Link(ctx, "tasks/t-2", "blocks", "tasks/t-3")
+_ = st.Link(ctx, "tasks/t-3", "blocks", "tasks/t-1")
+
+nodes, _ := st.Walk(ctx, "tasks/t-1", "blocks", xdb.MaxDepth(5))
+for _, node := range nodes {
+	fmt.Println(node.URI(), node.Depth())
+}
+```
+
+</div>
+</CodeTabs>
+
+```json
+{
+  "items": [
+    { "uri": "xdb:///tasks/t-2", "depth": 1 },
+    { "uri": "xdb:///tasks/t-3", "depth": 2 }
+  ]
+}
+```
+
+`walk` is cycle-safe: each reachable record appears once at its shortest hop count, ordered by `depth` and `uri`, and the start record is excluded. Omitting `--depth` / `xdb.MaxDepth` applies the default cap of `16` hops, executed in SQL with `WITH RECURSIVE`.

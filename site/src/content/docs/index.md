@@ -1,80 +1,63 @@
 ---
 title: Overview
-description: The tuple model, the package map, and a first record in Go.
+description: One schema and one URI grammar for typed records, key-value (KV) data, and graph edges on SQLite and Postgres.
 read_when:
   - You open the XDB docs for the first time
-  - You decide which package to start with
+  - You choose between the quickstart, workflow guides, reference pages, and architecture docs
 ---
 
-XDB stores data as tuples. A tuple is a path, an attribute, and a typed value:
+XDB models typed records, key-value (KV) attributes, and directed graph edges with one schema and one URI grammar:
 
 ```
-xdb://com.example/posts/p-1#title = "Hello"
+xdb://[namespace/]schema[/id][#attr]
 ```
 
-A record is the set of tuples at one path. You read and write records from Go, over JSON-RPC, or with the `xdb` CLI. The same calls work on each backend: memory, files, Redis, or SQLite.
+The `xdb` CLI and the Go SDK open SQLite and Postgres stores directly with no background daemon. Both backends isolate each namespace in its own database and compile schemas to plain, ejectable SQL tables.
 
-## Packages
+## Get started
+
+- [Get started](./start.mdx): Install XDB, define a schema, write and filter records, enforce optimistic concurrency, and store KV preferences from the CLI or Go.
+
+## Guides
+
+Follow end-to-end workflows with synced CLI and Go steps:
+
+- [Schemas and migrations](./guides/schemas-and-migrations.mdx): Declare strict and KV schemas, preview declarative diffs, and apply safe or destructive SQL migrations.
+- [Records and KV](./guides/records-and-kv.mdx): Put, patch, filter, version-check, and batch records across typed tables and KV schemas.
+- [Edges and graph queries](./guides/edges-and-graph.mdx): Model single foreign keys, many-to-many edges with properties, polymorphic links, backlinks, and cycle-safe graph walks.
+- [Watch and events](./guides/watch-and-events.mdx): Stream committed record and edge mutations from SQLite or Postgres and resume with stateless cursors.
+- [SQLite, Postgres, and ejecting](./guides/sqlite-postgres-and-ejecting.mdx): Configure single-file, directory, or server namespace layouts, inspect generated SQL tables, and eject to plain SQL.
+- [Use XDB from an agent](./guides/use-with-agents.mdx): Discover commands and live schemas with `xdb describe`, pass explicit flags, pipe JSON and NDJSON, and parse structured errors.
+- [Embed XDB in Go](./guides/embed-in-go.mdx): Bind Go structs with `xdb.Collection[T]`, run single-namespace transactions, and implement custom storage drivers.
+
+## Reference
+
+Look up exact CLI flags, Go signatures, filter operators, and wire payloads:
+
+- [URIs](./reference/uris.mdx): URI syntax, shorthand resolution, and SQL identifier rules.
+- [Schemas](./reference/schemas.mdx): Strict and KV modes, field types, constraints, and JSON schema definitions.
+- [Records](./reference/records.mdx): Record mutations, metadata stamps, single-attribute operations, and NDJSON batches.
+- [Edges](./reference/edges.mdx): `single`, `many`, and `*` edge declarations, inline expansion, backlinks, and multi-hop walks.
+- [Filters](./reference/filters.mdx): JSON filter operators, Go predicate builders, three-valued logic, ordering, and pagination.
+- [Migrations](./reference/migrations.mdx): Change classifications, `renamed_from` hints, plans, and destructive safety gates.
+- [Watch](./reference/watch.mdx): Event operations, NDJSON wire shapes, cursor formats, and log retention.
+- [Errors](./reference/errors.mdx): Error codes, CLI exit codes, JSON `stderr` payloads, and Go sentinels.
+
+## Architecture
+
+Explore how the core model, shared SQL engine, and backend drivers fit together:
+
+- [All architecture concepts](../../../../docs/concepts/README.md): Full index of the data model, query layer, storage contract, and error design.
+- [Namespaces](../../../../docs/concepts/namespaces.md) and [Types](../../../../docs/concepts/types.md): Database-per-namespace isolation and 32-byte immutable scalar values.
+- [Versioning](../../../../docs/concepts/versioning.md) and [Stores](../../../../docs/concepts/stores.md): Optimistic concurrency stamps, request validation, and `Session` transactions.
+- [Drivers](../../../../docs/concepts/drivers.md) and [Ejectability](../../../../docs/concepts/ejectability.md): The `Driver` capability contract, `sqlstore` dialect engine, and unprefixed SQL table invariants.
+- [Go API on pkg.go.dev](https://pkg.go.dev/github.com/xdb-dev/xdb): Exported types and package documentation.
 
 | Package | Contents |
 | --- | --- |
-| `core` | Tuples, records, URIs, and typed values |
-| `schema` | Schema definitions and validation modes |
-| `store` | The store facade. It validates each write against its schema and sets the record version. |
-| `store/xdbmemory`, `store/xdbfs`, `store/xdbredis`, `store/xdbsqlite` | The drivers. Each driver writes tuples to one backend. |
-| `encoding/xdbjson`, `encoding/xdbproto`, `encoding/xdbstruct` | Conversion between tuples and JSON, protobuf messages, or Go structs |
-| `filter` | CEL filters for record lists |
-| `api`, `rpc` | The JSON-RPC server. It has one method for each action, for example `records.create`. |
-| `cmd/xdb` | The CLI and the daemon. The CLI sends each command to the daemon over JSON-RPC. |
-
-## Your first record
-
-This program keeps a record in memory and reads one attribute back.
-
-```go
-package main
-
-import (
-	"context"
-	"fmt"
-	"log"
-
-	"github.com/xdb-dev/xdb/core"
-	"github.com/xdb-dev/xdb/store"
-	"github.com/xdb-dev/xdb/store/xdbmemory"
-)
-
-func main() {
-	ctx := context.Background()
-	st := store.New(xdbmemory.NewDriver())
-
-	post := core.NewRecord("com.example", "posts", "p-1").
-		Set("title", "Hello").
-		Set("views", 42)
-
-	if err := st.CreateRecord(ctx, post); err != nil {
-		log.Fatal(err)
-	}
-
-	got, err := st.GetRecord(ctx, core.MustParseURI("xdb://com.example/posts/p-1"))
-	if err != nil {
-		log.Fatal(err)
-	}
-
-	title, err := got.Get("title").AsStr()
-	if err != nil {
-		log.Fatal(err)
-	}
-	fmt.Println(title)
-}
-```
-
-To use the CLI instead, read [Get started](start.md).
-
-## Find a page
-
-- [Get started](start.md): install the CLI and write your first record.
-- How-to guides: [Define a schema](guides/define-a-schema.mdx), [Import your types](guides/import-types.mdx), [Read and write records](guides/read-and-write.mdx), [Choose a backend](guides/choose-a-backend.mdx), [Use XDB from an agent](guides/use-with-agents.mdx), and [Embed XDB in Go](guides/embed-in-go.md).
-- [Concepts](../../../../docs/concepts/README.md): tuples, records, schemas, stores, and the rest of the design.
-- [CLI reference](../../../../cmd/xdb/cli/CONTEXT.md): the commands, flags, and payloads. `xdb context` prints the same guide.
-- [Go API](https://pkg.go.dev/github.com/xdb-dev/xdb): the exact signatures and fields.
+| `github.com/xdb-dev/xdb` | Core model (`URI`, `Value`, `Record`, `SchemaDef`, `Filter`, `Event`, `Plan`), `Store`, `Tx`, `Session`, generic `Collection[T]`, and `Driver` interfaces. Zero external dependencies. |
+| `github.com/xdb-dev/xdb/driver/sqlite` | Pure-Go SQLite driver (`sqlite.Open`) with directory-per-namespace or single-file mode, WAL, and `PRAGMA data_version` watch. |
+| `github.com/xdb-dev/xdb/driver/postgres` | Native `pgx` Postgres driver (`postgres.Open`) with database-per-namespace or single-database mode, `LISTEN/NOTIFY`, and snapshot watch. |
+| `github.com/xdb-dev/xdb/driver/sqlstore` | Shared SQL query, edge, migration, and KV engine for relational `Dialect` implementations. |
+| `github.com/xdb-dev/xdb/driver/drivertest` | Conformance and benchmark suite for `Driver` implementations. |
+| `github.com/xdb-dev/xdb/cmd/xdb` | Direct CLI binary. Opens `~/.xdb/data`, a SQLite path, or a `postgres://` DSN. |

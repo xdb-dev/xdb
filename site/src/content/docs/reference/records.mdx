@@ -1,0 +1,541 @@
+---
+title: Records
+description: Create, patch, read, filter, delete, and batch records through Store, Tx, Collection[T], and the CLI.
+tableOfContents: false
+---
+
+import RefSection from "../../../components/docs/RefSection.astro";
+import VerbBadge from "../../../components/docs/VerbBadge.astro";
+import ParamList from "../../../components/docs/ParamList.astro";
+import Param from "../../../components/docs/Param.astro";
+import CodeTabs from "../../../components/docs/CodeTabs.astro";
+
+<RefSection id="put">
+
+## Create or replace a record
+
+<VerbBadge verb="PUT" signature="xdb put --uri <schema>/<id>" />
+
+`Put` writes a full record at its URI and returns the newly stamped immutable `xdb.Record`. Omitted or `null` fields take their schema `Default`. Every `Required` field and `Single` edge must have a value, `Single` edges hold the target record ID string, and `strict` schemas reject undeclared attributes. Leading `_uri`, `_version`, and `_updated` keys in CLI JSON payloads are ignored so `xdb get` output pipes straight into `xdb put`.
+
+<ParamList title="Parameters">
+  <Param name="rec / --uri" type="Record | URI" required>Record constructed with `xdb.NewRecord(uri, attrs...)` in Go, or `--uri <schema>/<id>` plus `--json`, `--file`, or `-` in the CLI.</Param>
+  <Param name="IfVersion / --if-version" type="int64">Write only when the stored `_version` matches `N`. Fails with `ErrConflict` (`CONFLICT`) on mismatch.</Param>
+</ParamList>
+
+<div slot="rail">
+
+<CodeTabs title="Request">
+<div slot="cli">
+
+```bash
+xdb put --uri posts/p-1 --json '{
+  "title": "Hello",
+  "author": "u-1",
+  "views": 42
+}' -o json
+```
+
+</div>
+<div slot="go">
+
+```go
+rec, _ := xdb.NewRecord("posts/p-1",
+	xdb.Attr("title", "Hello"),
+	xdb.Attr("author", "u-1"),
+	xdb.Attr("views", 42),
+)
+stored, _ := st.Put(ctx, rec)
+_ = stored.Version() // 1
+```
+
+</div>
+</CodeTabs>
+
+```json
+{
+  "_uri": "xdb:///posts/p-1",
+  "_version": 1,
+  "_updated": "2026-12-19T10:00:00Z",
+  "author": "u-1",
+  "status": "draft",
+  "title": "Hello",
+  "views": 42
+}
+```
+
+</div>
+
+</RefSection>
+
+<RefSection id="patch">
+
+## Patch attributes on a record
+
+<VerbBadge verb="PATCH" signature="xdb patch --uri <schema>/<id>" />
+
+`Patch` updates only the attributes present on `rec`, leaving omitted attributes untouched, and returns the full stamped `xdb.Record`. Setting an attribute to `null` (`xdb.Attr("views", nil)` in Go or `{"views": null}` in JSON) unsets it. Unsetting a `Required` field or edge returns `ErrSchemaViolation`. On a `kv` schema (`xdb.ModeKV`), `Patch` creates the record if it does not exist yet.
+
+<ParamList title="Parameters">
+  <Param name="rec / --uri" type="Record | URI" required>Partial `xdb.Record` in Go, or `--uri <schema>/<id>` plus `--json`, `--file`, or `-` in the CLI.</Param>
+  <Param name="IfVersion / --if-version" type="int64">Optimistic concurrency guard against `_version`. Fails with `ErrConflict` (`CONFLICT`) on mismatch.</Param>
+</ParamList>
+
+<div slot="rail">
+
+<CodeTabs title="Request">
+<div slot="cli">
+
+```bash
+xdb patch --uri posts/p-1 --if-version 1 \
+  --json '{"status":"published","views":null}' -o json
+```
+
+</div>
+<div slot="go">
+
+```go
+diff, _ := xdb.NewRecord("posts/p-1",
+	xdb.Attr("status", "published"),
+	xdb.Attr("views", nil),
+)
+updated, _ := st.Patch(ctx, diff, xdb.IfVersion(1))
+_ = updated.Version() // 2
+```
+
+</div>
+</CodeTabs>
+
+```json
+{
+  "_uri": "xdb:///posts/p-1",
+  "_version": 2,
+  "_updated": "2026-12-19T10:05:00Z",
+  "author": "u-1",
+  "status": "published",
+  "title": "Hello"
+}
+```
+
+</div>
+
+</RefSection>
+
+<RefSection id="get">
+
+## Get one or many records
+
+<VerbBadge verb="GET" signature="xdb get <uri>... [--expand <edges>]" />
+
+`Get` reads one record by URI, and `GetMany` fetches multiple records in batched queries returning a `map[string]xdb.Record` keyed by canonical URI (missing records are omitted). Passing `xdb.Expand` (`--expand`) hydrates named `Single` edges inline in batched queries, replacing each edge's target ID string with a `JSON` value holding the target record's attributes and `"id"`. If a target record is missing, the unexpanded ID string remains.
+
+<ParamList title="Parameters">
+  <Param name="uri / uris" type="string | []string" required>One or more record URIs (`posts/p-1` or `xdb://billing/invoices/inv-1`). In the CLI, pass `--uri <uri>` or one or more positional URIs.</Param>
+  <Param name="Expand / --expand" type="[]string">Names of `Single` edges to hydrate (comma-separated in the CLI). Expanding a non-single edge or a `kv` schema returns `ErrInvalidArgument`.</Param>
+</ParamList>
+
+<div slot="rail">
+
+<CodeTabs title="Request">
+<div slot="cli">
+
+```bash
+xdb get posts/p-1 --expand author -o json
+xdb get posts/p-1 posts/p-2 --expand author -o json
+```
+
+</div>
+<div slot="go">
+
+```go
+rec, _ := st.Get(ctx, "posts/p-1", xdb.Expand{"author"})
+v, _ := rec.Get("title")
+title, _ := v.AsString()
+_ = title
+
+recs, _ := st.GetMany(ctx,
+	[]string{"posts/p-1", "posts/p-2"},
+	xdb.Expand{"author"},
+)
+_ = recs
+```
+
+</div>
+</CodeTabs>
+
+```json
+{
+  "_uri": "xdb:///posts/p-1",
+  "_version": 2,
+  "_updated": "2026-12-19T10:05:00Z",
+  "author": {
+    "id": "u-1",
+    "name": "Ada"
+  },
+  "status": "published",
+  "title": "Hello"
+}
+```
+
+</div>
+
+</RefSection>
+
+<RefSection id="get-field">
+
+## Get a single attribute
+
+<VerbBadge verb="GET #ATTR" signature="xdb get --uri <schema>/<id>#<attr>" />
+
+`GetField` (`xdb get` with an `#attr` fragment) reads a single typed `xdb.Value` without loading or transmitting the rest of the record. Returns `ErrNotFound` when either the record or the attribute is absent.
+
+<ParamList title="Parameters">
+  <Param name="uri / --uri" type="string" required>Attribute URI (`posts/p-1#title` or `xdb:///prefs/u-1#theme`).</Param>
+</ParamList>
+
+<div slot="rail">
+
+<CodeTabs title="Request">
+<div slot="cli">
+
+```bash
+xdb get --uri 'posts/p-1#title' -o json
+```
+
+</div>
+<div slot="go">
+
+```go
+val, _ := st.GetField(ctx, "posts/p-1#title")
+title, _ := val.AsString()
+_ = title
+```
+
+</div>
+</CodeTabs>
+
+```json
+{
+  "uri": "xdb:///posts/p-1#title",
+  "kind": "string",
+  "value": "Hello"
+}
+```
+
+</div>
+
+</RefSection>
+
+<RefSection id="list">
+
+## List and query records
+
+<VerbBadge verb="LIST" signature="xdb ls --uri <schema>" />
+
+`List` queries records in a schema with [JSON filters](filters.mdx), multi-field ordering, and offset pagination, returning an immutable `xdb.Page[xdb.Record]`. Multiple `Filter` and `FilterJSON` options passed to `List` are combined with `And`.
+
+<ParamList title="Parameters">
+  <Param name="uri / --uri" type="string" required>Schema URI (`posts` or `xdb://billing/invoices`).</Param>
+  <Param name="Filter / --filter" type="Filter | FilterJSON">Typed `xdb.Filter` constructors (`xdb.Eq`, `xdb.Gte`, `xdb.Or`, ...) or raw JSON query string.</Param>
+  <Param name="Expand / --expand" type="[]string">Names of `Single` edges to hydrate inline across the page in batched multi-get queries.</Param>
+  <Param name="OrderBy / --order" type="[]string">Sort fields (comma-separated in the CLI). Prefix a field with `-` for descending order (for example `-_updated,title`).</Param>
+  <Param name="Limit / --limit" type="int" defaultVal="0">Maximum items per page (`<= 0` uses the store default).</Param>
+  <Param name="Offset / --offset" type="int" defaultVal="0">Number of matching items to skip (`>= 0`).</Param>
+</ParamList>
+
+<div slot="rail">
+
+<CodeTabs title="Request">
+<div slot="cli">
+
+```bash
+xdb ls --uri posts \
+  --filter '{"status":"published"}' \
+  --expand author \
+  --order -_updated \
+  --limit 20 --offset 0 -o json
+```
+
+</div>
+<div slot="go">
+
+```go
+page, _ := st.List(ctx, "posts",
+	xdb.Eq("status", "published"),
+	xdb.Expand{"author"},
+	xdb.OrderBy{"-_updated"},
+	xdb.Limit(20),
+	xdb.Offset(0),
+)
+for rec := range page.All() {
+	_ = rec.URI()
+}
+_ = page.Total()
+_ = page.NextOffset()
+```
+
+</div>
+</CodeTabs>
+
+```json
+{
+  "items": [
+    {
+      "_uri": "xdb:///posts/p-1",
+      "_version": 2,
+      "_updated": "2026-12-19T10:05:00Z",
+      "author": "u-1",
+      "status": "published",
+      "title": "Hello"
+    }
+  ],
+  "total": 1,
+  "next_offset": 1
+}
+```
+
+</div>
+
+</RefSection>
+
+<RefSection id="delete">
+
+## Delete a record
+
+<VerbBadge verb="DELETE" signature="xdb rm --uri <schema>/<id>" />
+
+`Delete` removes a record, its outgoing `many` edges, and any same-namespace `many` edges pointing to it. Cross-namespace polymorphic `*` edges remain as weak references. Returns `ErrNotFound` when the record is absent.
+
+<ParamList title="Parameters">
+  <Param name="uri / --uri" type="string" required>Record URI (`posts/p-1`).</Param>
+  <Param name="IfVersion / --if-version" type="int64">Delete only when `_version` equals `N`. Fails with `ErrConflict` (`CONFLICT`) on mismatch.</Param>
+</ParamList>
+
+<div slot="rail">
+
+<CodeTabs title="Request">
+<div slot="cli">
+
+```bash
+xdb rm --uri posts/p-1 --if-version 2 -o json
+```
+
+</div>
+<div slot="go">
+
+```go
+_ = st.Delete(ctx, "posts/p-1", xdb.IfVersion(2))
+```
+
+</div>
+</CodeTabs>
+
+```json
+{
+  "uri": "xdb:///posts/p-1",
+  "deleted": true
+}
+```
+
+</div>
+
+</RefSection>
+
+<RefSection id="delete-field">
+
+## Delete a single attribute
+
+<VerbBadge verb="DELETE #ATTR" signature="xdb rm --uri <schema>/<id>#<attr>" />
+
+`DeleteField` (`xdb rm` with an `#attr` fragment) unsets one attribute on an existing record and increments `_version`. Attempting to delete a `Required` field or `Required` `Single` edge fails with `ErrSchemaViolation`.
+
+<ParamList title="Parameters">
+  <Param name="uri / --uri" type="string" required>Attribute URI (`prefs/u-1#theme`).</Param>
+  <Param name="IfVersion / --if-version" type="int64">Unset only when `_version` equals `N`.</Param>
+</ParamList>
+
+<div slot="rail">
+
+<CodeTabs title="Request">
+<div slot="cli">
+
+```bash
+xdb rm --uri 'prefs/u-1#theme' -o json
+```
+
+</div>
+<div slot="go">
+
+```go
+_ = st.DeleteField(ctx, "prefs/u-1#theme")
+```
+
+</div>
+</CodeTabs>
+
+```json
+{
+  "uri": "xdb:///prefs/u-1#theme",
+  "deleted": true
+}
+```
+
+</div>
+
+</RefSection>
+
+<RefSection id="batch">
+
+## Batch writes, transactions, and NDJSON
+
+<VerbBadge verb="BATCH / TX" signature="xdb batch [- | --file <path>]" />
+
+`PutMany` and `DeleteMany` write or delete multiple records in batched SQL statements, atomic per namespace and ordered automatically by `Single` edge dependencies (parents first on put, children first on delete). `Store.Tx` and `xdb batch` execute heterogeneous record and edge operations atomically within a single namespace. `*xdb.Tx` implements `xdb.Session` with the same `Get`, `GetMany`, `GetField`, `List`, `Put`, `PutMany`, `Patch`, `Delete`, `DeleteMany`, `DeleteField`, `Link`, `Unlink`, `Neighbors`, `Backlinks`, and `Walk` methods as `*xdb.Store`. Touching a URI in another namespace inside `Tx` fails with `ErrCrossNamespaceTx` (`CROSS_NAMESPACE_TX`) and rolls back.
+
+<ParamList title="CLI NDJSON batch fields">
+  <Param name="op" type="string" required>One of `"put"`, `"patch"`, `"delete"`, `"link"`, or `"unlink"`.</Param>
+  <Param name="uri / src" type="string" required>Target URI for `put`, `patch`, and `delete` (`uri#attr` calls `DeleteField`), or source record URI (`src` or `uri`) for `link` and `unlink`.</Param>
+  <Param name="data" type="object">Attribute map required for `put` and `patch`.</Param>
+  <Param name="if_version" type="int64">Optional version check for `put`, `patch`, and `delete`.</Param>
+  <Param name="edge" type="string">Edge name required for `link` and `unlink`.</Param>
+  <Param name="dst / target" type="string">Destination record URI (`dst` or `target`) required for `link` and `unlink`.</Param>
+  <Param name="props" type="object">Optional edge properties map for `link`.</Param>
+</ParamList>
+
+<div slot="rail">
+
+<CodeTabs title="Request">
+<div slot="cli">
+
+```bash
+xdb batch - -o json <<'EOF'
+{"op":"put","uri":"posts/p-1","data":{"title":"Hello","author":"u-1"}}
+{"op":"link","src":"posts/p-1","edge":"tags","dst":"tags/go","props":{"pinned":true}}
+{"op":"delete","uri":"posts/p-old"}
+EOF
+```
+
+</div>
+<div slot="go">
+
+```go
+_ = st.Tx(ctx, "", func(tx *xdb.Tx) error {
+	rec, _ := xdb.NewRecord("posts/p-1",
+		xdb.Attr("title", "Hello"),
+		xdb.Attr("author", "u-1"),
+	)
+	_, _ = tx.Put(ctx, rec)
+	_ = tx.Link(ctx, "posts/p-1", "tags", "tags/go",
+		xdb.Props{xdb.Attr("pinned", true)},
+	)
+	return tx.Delete(ctx, "posts/p-old")
+})
+```
+
+</div>
+</CodeTabs>
+
+```json
+{
+  "items": [
+    {
+      "op": "put",
+      "uri": "xdb:///posts/p-1",
+      "version": 1
+    },
+    {
+      "op": "link",
+      "uri": "xdb:///posts/p-1",
+      "edge": "tags",
+      "target": "xdb:///tags/go"
+    },
+    {
+      "op": "delete",
+      "uri": "xdb:///posts/p-old"
+    }
+  ]
+}
+```
+
+</div>
+
+</RefSection>
+
+<RefSection id="collection">
+
+## Generic Collection[T]
+
+<VerbBadge verb="TYPED" signature="xdb.Collection[T](session, schemaURI)" />
+
+`Collection[T]` binds a Go struct type `T` to a schema URI over any `xdb.Session` (`*xdb.Store` or `*xdb.Tx`), returning `*xdb.TypedCollection[T]`. Exported struct fields map via `xdb:"name"` tags (falling back to the Go field name; `xdb:"-"` skips a field). Supported types are `string`, signed and unsigned integers, floats, `bool`, `[]byte`, `time.Time`, `json.RawMessage`, and pointers to any of these (`nil` pointers encode as `null`). Fields tagged `xdb:"_id"`, `xdb:"_version"`, and `xdb:"_updated"` populate metadata on reads and are ignored on writes.
+
+<ParamList title="Parameters">
+  <Param name="s" type="Session" required>`*xdb.Store` or `*xdb.Tx` executing the collection's operations.</Param>
+  <Param name="schemaURI" type="string" required>Target schema URI (`"posts"` or `"xdb://billing/invoices"`).</Param>
+</ParamList>
+
+| Method | Signature | Behavior |
+| --- | --- | --- |
+| `Put` | `(ctx, id string, v T, opts ...WriteOption) (Record, error)` | Encodes struct `v`, writes `<schemaURI>/<id>`, and returns the stamped `Record`. |
+| `PutMany` | `(ctx, items map[string]T) (map[string]Record, error)` | Encodes and writes multiple structs in a batched statement, returning stamped records by ID. |
+| `Get` | `(ctx, id string, opts ...GetOption) (T, Record, error)` | Reads `<schemaURI>/<id>` and decodes `T` alongside its `Record` metadata. |
+| `GetMany` | `(ctx, ids []string, opts ...GetOption) (map[string]Item[T], error)` | Reads and decodes multiple IDs in a batched query, omitting missing IDs. |
+| `Patch` | `(ctx, id string, attrs []AttrPair, opts ...WriteOption) (Record, error)` | Applies `[]AttrPair` updates to `<schemaURI>/<id>` and returns the stamped `Record`. |
+| `List` | `(ctx, opts ...ListOption) (Page[Item[T]], error)` | Queries matching records and pairs each `item.Value()` (`T`) with `item.Record()`. |
+| `Delete` | `(ctx, id string, opts ...WriteOption) error` | Deletes `<schemaURI>/<id>`. |
+| `DeleteMany` | `(ctx, ids []string) error` | Deletes multiple IDs in a batched statement, ignoring missing IDs. |
+
+<div slot="rail">
+
+<CodeTabs title="Request">
+<div slot="cli">
+
+```bash
+xdb get --uri posts/p-1 -o json
+```
+
+</div>
+<div slot="go">
+
+```go
+type Post struct {
+	ID      string    `xdb:"_id"`
+	Version int64     `xdb:"_version"`
+	Updated time.Time `xdb:"_updated"`
+	Title   string    `xdb:"title"`
+	Author  string    `xdb:"author"`
+	Views   *int64    `xdb:"views"`
+}
+
+posts := xdb.Collection[Post](st, "posts")
+
+_, _ = posts.Put(ctx, "p-1", Post{
+	Title:  "Hello",
+	Author: "u-1",
+})
+post, _, _ := posts.Get(ctx, "p-1")
+_ = post.Version // 1
+
+page, _ := posts.List(ctx, xdb.Eq("author", "u-1"))
+for item := range page.All() {
+	_ = item.Value().Title
+}
+```
+
+</div>
+</CodeTabs>
+
+```json
+{
+  "_uri": "xdb:///posts/p-1",
+  "_version": 1,
+  "_updated": "2026-12-19T10:00:00Z",
+  "author": "u-1",
+  "status": "draft",
+  "title": "Hello"
+}
+```
+
+</div>
+
+</RefSection>

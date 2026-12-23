@@ -1,0 +1,231 @@
+---
+title: SQLite, Postgres, and ejecting
+description: Choose directory or server namespace layouts, inspect the generated SQL tables, and eject cleanly to plain SQL.
+package: driver/sqlite, driver/postgres, driver/sqlstore
+read_when:
+  - You choose between SQLite and Postgres or configure namespaces
+  - You inspect how XDB maps types, KV schemas, and edges to SQL
+  - You query an XDB database from external SQL tools or eject from XDB
+---
+
+import CodeTabs from "../../../components/docs/CodeTabs.astro";
+import Flow from "../../../components/figures/Flow.astro";
+
+In this guide, you choose single-database or multi-namespace layouts on SQLite and Postgres, configure driver connection options, inspect the unprefixed SQL tables XDB generates, and query or eject cleanly to plain SQL.
+
+Go examples omit error checks for brevity; see the [Errors reference](../reference/errors.mdx) for error handling patterns.
+
+<Flow
+  alt="Strict schemas, KV schemas, and many edges map into one namespace database as typed column tables, key-value tables, and edge tables."
+  caption="sql storage layout"
+  from={[
+    { title: "strict schema", code: [[["posts", "schema"]]], sub: "fields + single edges" },
+    { title: "KV schema", code: [[["prefs", "schema"]]], sub: "mode: kv" },
+    { title: "many edges", code: [[["posts.tags", "attr"]]], sub: "typed or polymorphic *" },
+  ]}
+  center={{ title: "namespace DB", sub: ["main.db or PG main"] }}
+  to={[
+    { title: "posts", code: [[["id, title, author_id, ...", "muted"]]], sub: "real FK + indexes", hue: "accent" },
+    { title: "prefs", code: [[["(id, attr, value)", "muted"]]], sub: "PRIMARY KEY (id, attr)", hue: "accent" },
+    { title: "posts_edges", code: [[["(src, rel, dst, props)", "muted"]]], sub: "indexed on (rel, dst)", hue: "accent" },
+  ]}
+  note="drop _xdb_schemas and _xdb_events to leave a plain SQL database"
+/>
+
+## 1. Select a backend and namespace layout
+
+SQLite and Postgres share one relational engine in `driver/sqlstore`. The target path or DSN selects single-namespace or multi-namespace mode:
+
+| Target | Backend | Namespace mode |
+| --- | --- | --- |
+| `~/.xdb/data` (CLI default) or `./data` | SQLite | Multi-namespace: one `<ns>.db` file per namespace (`main.db` for default `""`) |
+| `./app.db` or `:memory:` | SQLite | Single-namespace: serves only the default namespace `""` |
+| `postgres://user@host:5432` | Postgres | Multi-namespace: one database per namespace (`main`, `billing`, ...) created on first use |
+| `postgres://user@host:5432/myapp` | Postgres | Single-namespace: serves only the default namespace `""` from `myapp` |
+
+<CodeTabs title="Target a directory, single SQLite file, or Postgres server">
+<div slot="cli">
+
+```bash
+# Local directory of SQLite namespace files
+xdb --store ./data ls --uri posts
+
+# Single SQLite database file
+xdb --store ./app.db ls --uri posts
+
+# Multi-namespace Postgres server
+XDB_STORE="postgres://postgres@localhost:5432" xdb ls --uri xdb://billing/invoices
+```
+
+</div>
+<div slot="go">
+
+```go
+// Local directory of SQLite namespace files
+dirDrv, _ := sqlite.Open("./data")
+dirStore, _ := xdb.Open(dirDrv)
+defer dirStore.Close()
+
+// Single SQLite database file
+fileDrv, _ := sqlite.Open("./app.db")
+fileStore, _ := xdb.Open(fileDrv)
+defer fileStore.Close()
+
+// Multi-namespace Postgres server
+pgDrv, _ := postgres.Open("postgres://postgres@localhost:5432")
+pgStore, _ := xdb.Open(pgDrv)
+defer pgStore.Close()
+```
+
+</div>
+</CodeTabs>
+
+See [Namespaces](../../../../../docs/concepts/namespaces.md) and [Stores](../../../../../docs/concepts/stores.md) for why transactions and typed foreign keys stay inside one namespace database.
+
+## 2. Configure SQLite and Postgres options
+
+The SQLite driver uses pure-Go `github.com/ncruces/go-sqlite3` with no CGO, and enables `PRAGMA foreign_keys = ON`, `WAL` journal mode, `synchronous = NORMAL`, and `BEGIN IMMEDIATE` transactions on file stores. The Postgres driver maintains one `pgxpool.Pool` per namespace database, caches server-side prepared statements, truncates `time` values to microsecond `TIMESTAMPTZ` precision, uses `COLLATE "C"` on text keys, and batches each mutation with its `_xdb_events` insert and `pg_notify`.
+
+<CodeTabs title="Configure backend connections">
+<div slot="cli">
+
+```bash
+# Point a session at a custom SQLite path or Postgres DSN
+export XDB_STORE="postgres://user@localhost:5432/myapp"
+xdb schemas ls
+```
+
+</div>
+<div slot="go">
+
+```go
+sqliteDrv, _ := sqlite.Open("./data",
+	sqlite.BusyTimeout(5*time.Second),
+	sqlite.JournalMode("WAL"),
+	sqlite.EventTTL(24*time.Hour),
+)
+
+pgDrv, _ := postgres.Open("postgres://user@localhost:5432",
+	postgres.DefaultNamespace("main"),
+	postgres.DatabasePrefix("prod_"),
+	postgres.EventTTL(24*time.Hour),
+	postgres.WatchPollInterval(2*time.Second),
+)
+_, _ = sqliteDrv, pgDrv
+```
+
+</div>
+</CodeTabs>
+
+See [Drivers](../../../../../docs/concepts/drivers.md) for pool lifecycle, statement caching, and batch execution.
+
+## 3. Inspect the generated SQL tables
+
+Preview the exact backend DDL for any schema change with `xdb schema diff` or `Plan.SQL()`:
+
+<CodeTabs title="Inspect generated DDL statements">
+<div slot="cli">
+
+```bash
+xdb schema diff --dir schemas/
+```
+
+</div>
+<div slot="go">
+
+```go
+plan, _ := st.Plan(ctx, "", users, tags, posts, prefs)
+for _, stmt := range plan.SQL() {
+	fmt.Println(stmt)
+}
+```
+
+</div>
+</CodeTabs>
+
+Every XDB value kind maps to native SQL column types:
+
+| XDB type | Go type | JSON wire form | SQLite (`STRICT`) | Postgres |
+| --- | --- | --- | --- | --- |
+| `string` | `string` | `"hello"` | `TEXT` | `TEXT` |
+| `int` | `int64` | `42` | `INTEGER` | `BIGINT` |
+| `float` | `float64` | `3.14` | `REAL` | `DOUBLE PRECISION` |
+| `bool` | `bool` | `true` | `INTEGER` (`0` or `1`) | `BOOLEAN` |
+| `bytes` | `[]byte` | base64 string | `BLOB` | `BYTEA` |
+| `time` | `time.Time` | RFC 3339 UTC string | `TEXT` (9-digit nano UTC) | `TIMESTAMPTZ` |
+| `json` | `json.RawMessage` | raw JSON document | `TEXT` (`CHECK (json_valid(...))`) | `JSONB` |
+
+For a strict `posts` schema (with `title`, indexed `status`, `views`, required single edge `author -> users`, and many edge `tags -> tags`) alongside a KV `prefs` schema (`mode: "kv"`), SQLite creates clean `STRICT` tables:
+
+```sql
+CREATE TABLE posts (
+  id TEXT NOT NULL PRIMARY KEY,
+  status TEXT DEFAULT 'draft',
+  title TEXT NOT NULL,
+  views INTEGER,
+  author_id TEXT NOT NULL REFERENCES users(id),
+  _version INTEGER NOT NULL DEFAULT 1,
+  _updated TEXT NOT NULL
+) STRICT;
+
+CREATE INDEX "posts.status_idx" ON posts (status);
+CREATE INDEX "posts.author_id_idx" ON posts (author_id);
+
+CREATE TABLE IF NOT EXISTS posts_edges (
+  src TEXT NOT NULL,
+  rel TEXT NOT NULL,
+  dst TEXT NOT NULL,
+  props TEXT CHECK (json_valid(props)),
+  _updated TEXT NOT NULL,
+  PRIMARY KEY (src, rel, dst)
+) STRICT, WITHOUT ROWID;
+
+CREATE INDEX IF NOT EXISTS "posts_edges.rel_dst_idx" ON posts_edges (rel, dst);
+
+CREATE TABLE prefs (
+  id TEXT NOT NULL,
+  attr TEXT NOT NULL,
+  value TEXT NOT NULL CHECK (json_valid(value)),
+  _version INTEGER NOT NULL DEFAULT 1,
+  _updated TEXT NOT NULL,
+  PRIMARY KEY (id, attr)
+) STRICT, WITHOUT ROWID;
+```
+
+See the [Schemas reference](../reference/schemas.mdx) and [Types](../../../../../docs/concepts/types.md) for schema rules and value encodings.
+
+## 4. Query with plain SQL or eject from XDB
+
+External tools (`sqlite3`, `psql`, BI dashboards, `sqlc`) can query your tables directly while XDB runs because table and column names carry no XDB wrapper encoding.
+
+Only `_xdb_schemas` and `_xdb_events` belong to XDB. To eject permanently, drop those two tables:
+
+```sql
+DROP TABLE _xdb_schemas;
+DROP TABLE _xdb_events;
+```
+
+Your application retains an ordinary SQLite or Postgres database with intact foreign keys, unique constraints, and indexes:
+
+```sql
+-- Join a single edge through its foreign-key column
+SELECT p.id, p.title, u.name AS author_name
+FROM posts p
+JOIN users u ON u.id = p.author_id
+WHERE p.status = 'published'
+ORDER BY p._updated DESC;
+
+-- Join a many edge through <schema>_edges
+SELECT e.src AS post_id, t.label AS tag
+FROM posts_edges e
+JOIN tags t ON t.id = e.dst
+WHERE e.rel = 'tags';
+
+-- Read KV attributes
+SELECT attr, value
+FROM prefs
+WHERE id = 'u-1'
+ORDER BY attr;
+```
+
+See [Ejectability](../../../../../docs/concepts/ejectability.md) for every physical table invariant.

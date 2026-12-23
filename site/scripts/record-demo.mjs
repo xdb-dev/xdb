@@ -1,16 +1,15 @@
-// Records the terminal replay on the landing page. Each session comes from
-// one of the agent task evals in internal/evals/tasks and uses the fixture
-// data of that task. The script runs the commands of each session against
-// a new daemon in a temporary HOME, then writes the commands, their
-// output, and their exit codes to site/public/demo.json.
+// Records the terminal replay on the landing page. The script runs each
+// chapter directly against a built cmd/xdb binary with --store pointed at
+// a fresh temporary directory, then writes the commands, their output, and
+// their exit codes to site/public/demo.json.
 //
 //   node site/scripts/record-demo.mjs <path to xdb>
 //
-// `make site-demo` builds the binary and runs this script. Run it again
-// after a change to the output of the CLI or to a fixture.
+// `make site-demo` builds the binary and runs this script.
 
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
 if (!process.argv[2]) {
@@ -20,250 +19,211 @@ if (!process.argv[2]) {
 
 const xdb = resolve(process.argv[2]);
 const out = new URL("../public/demo.json", import.meta.url);
-const tasks = new URL("../../internal/evals/tasks/", import.meta.url);
 
-// ---------- fixture data ----------
+const json = (value) => `${JSON.stringify(value, null, 2)}\n`;
+const ndjson = (rows) => `${rows.map((row) => JSON.stringify(row)).join("\n")}\n`;
 
-const fixture = (task, file) =>
-  readFileSync(new URL(`${task}/fixtures/${file}`, tasks), "utf8");
+const PAPERS_V1 = {
+  name: "papers",
+  fields: {
+    title: { type: "string", required: true },
+    year: { type: "int", required: true },
+  },
+  edges: {
+    cites: { target: "papers" },
+  },
+};
 
-// The fixtures have no quoted fields, so a split on commas is enough.
-// Some fixtures end their lines with CRLF.
-function csv(text) {
-  const [head, ...rows] = text.trim().split(/\r?\n/);
-  const keys = head.split(",");
-  return rows.map((row) =>
-    Object.fromEntries(row.split(",").map((value, i) => [keys[i], value])),
-  );
-}
+const PAPERS_V2 = {
+  name: "papers",
+  fields: {
+    title: { type: "string", required: true },
+    year: { type: "int", required: true },
+    venue: { type: "string", indexed: true },
+  },
+  edges: {
+    cites: { target: "papers" },
+  },
+};
 
-const ndjson = (rows) => rows.map((row) => JSON.stringify(row)).join("\n") + "\n";
-const paise = (rupees) => Math.round(Number(rupees) * 100);
-
-function products() {
-  return csv(fixture("ecommerce-store", "catalog.csv")).map((p) => ({
-    _id: p.sku,
-    title: p.title,
-    price_paise: paise(p.price_inr),
-    stock: Number(p.stock),
-    category: p.category,
-  }));
-}
-
-// The categories that the household-ledger task asks the agent to use.
-const CATEGORIES = [
-  [/SALARY/, "salary"],
-  [/BIGBASKET/, "groceries"],
-  [/RENT/, "rent"],
-  [/SWIGGY/, "food-delivery"],
-  [/ATM/, "cash"],
-  [/ELECTRICITY/, "utilities"],
-  [/CREDIT CARD/, "card-payment"],
-  [/AMAZON/, "shopping"],
-  [/UBER/, "transport"],
-  [/INDIGO/, "travel"],
+const CITATIONS_SEED = [
+  { op: "put", uri: "papers/codd-1970", data: { title: "A Relational Model of Data", year: 1970 } },
+  { op: "put", uri: "papers/sequel-1974", data: { title: "SEQUEL: A Structured English Query Language", year: 1974 } },
+  { op: "put", uri: "papers/postgres-1986", data: { title: "The Design of POSTGRES", year: 1986 } },
+  { op: "link", src: "papers/sequel-1974", edge: "cites", dst: "papers/codd-1970", props: { section: "1" } },
+  { op: "link", src: "papers/postgres-1986", edge: "cites", dst: "papers/codd-1970", props: { section: "2" } },
 ];
 
-const categoryOf = (text) => CATEGORIES.find(([pattern]) => pattern.test(text))[1];
-
-function transactions() {
-  // An id is the account and the date, with a counter for a second
-  // transaction on the same day.
-  const count = {};
-  const idFor = (account, date) => {
-    const key = `${account}-${date.replaceAll("-", "")}`;
-    count[key] = (count[key] ?? 0) + 1;
-    return `${key}-${count[key]}`;
-  };
-
-  const hdfc = csv(fixture("household-ledger", "hdfc-savings.csv")).map((row) => {
-    const credit = row.deposit !== "";
-    return {
-      _id: idFor("hdfc", row.date),
-      account: "hdfc-savings",
-      date: `${row.date}T00:00:00Z`,
-      description: row.description,
-      amount_paise: paise(credit ? row.deposit : row.withdrawal),
-      direction: credit ? "credit" : "debit",
-      category: categoryOf(row.description),
-    };
-  });
-
-  const icici = csv(fixture("household-ledger", "icici-credit-card.csv")).map((row) => ({
-    _id: idFor("icici", row.date),
-    account: "icici-card",
-    date: `${row.date}T00:00:00+05:30`,
-    description: row.merchant,
-    amount_paise: paise(row.amount),
-    direction: "debit",
-    category: categoryOf(row.merchant),
-  }));
-
-  return [...hdfc, ...icici];
-}
-
-function issues() {
-  return JSON.parse(fixture("issue-tracker", "issues.json")).map((issue) => ({
-    _id: String(issue.number),
-    title: issue.title,
-    state: issue.state,
-    priority: issue.priority,
-    labels: issue.labels,
-    // An unassigned issue has no assignee attribute, so `!has(assignee)`
-    // finds it.
-    ...(issue.assignee ? { assignee: issue.assignee } : {}),
-    created_at: issue.created_at,
-  }));
-}
-
-// ---------- sessions ----------
-
 // On a terminal, xdb prints tables. This script runs without a terminal,
-// so a step with `tty` adds "-o table" to the last command of the step to
-// get the output that a person sees. The replay shows the command without
-// the flag.
-//
-// A step fails the recording if its exit code is not `exit` (default 0).
-// Thus a change in the behavior of the CLI stops the script.
+// so a step with `tty` adds "-o table" to get the output a person sees.
+// The replay shows the command without the flag.
 const EPISODES = [
-  {
-    id: "store",
-    label: "Store",
-    title: "Run a small store",
-    task: "ecommerce-store",
-    files: () => ({ "products.ndjson": ndjson(products()) }),
-    steps: [
-      {
-        note: "Prices are integers in paise, so money never loses precision.",
-        cmd: `xdb schemas create xdb://shop/products --json '{"fields":{"title":{"type":"string","required":true},"price_paise":{"type":"integer","required":true},"stock":{"type":"integer"},"category":{"type":"string","indexed":true}}}' --quiet`,
-      },
-      { cmd: "head -2 products.ndjson" },
-      { cmd: "xdb import --uri xdb://shop/products -f products.ndjson", tty: true },
-      {
-        cmd: `xdb records list xdb://shop/products --filter 'category == "pantry"' --fields _id,title,price_paise,stock`,
-        tty: true,
-      },
-      {
-        note: "Two people edit KURTA-COTTON-M at once. Both read version 1.",
-        cmd: "xdb records get xdb://shop/products/KURTA-COTTON-M --fields title,stock,_version",
-        tty: true,
-      },
-      {
-        cmd: `xdb records update xdb://shop/products/KURTA-COTTON-M --json '{"_version":1,"stock":9}'`,
-        tty: true,
-      },
-      {
-        note: "The second write still carries version 1, so it fails and does not overwrite the first.",
-        cmd: `xdb records update xdb://shop/products/KURTA-COTTON-M --json '{"_version":1,"stock":8}' -o json`,
-        exit: 1,
-      },
-    ],
-  },
-  {
-    id: "ledger",
-    label: "Ledger",
-    title: "Track a household ledger",
-    task: "household-ledger",
-    files: () => ({ "august.ndjson": ndjson(transactions()) }),
-    steps: [
-      {
-        note: "Two bank statements for August, one transaction on each line.",
-        cmd: `xdb schemas create xdb://household/transactions --json '{"fields":{"account":{"type":"string","required":true},"date":{"type":"time","required":true},"description":{"type":"string"},"amount_paise":{"type":"integer","required":true},"direction":{"type":"string"},"category":{"type":"string","indexed":true}}}' --quiet`,
-      },
-      { cmd: "head -2 august.ndjson" },
-      { cmd: "xdb import --uri xdb://household/transactions -f august.ndjson", tty: true },
-      {
-        note: "Groceries in August, in paise.",
-        cmd: `xdb records list xdb://household/transactions --filter 'category == "groceries"' -o ndjson | jq -s 'map(.amount_paise) | add'`,
-      },
-      {
-        note: "Every transaction over ₹5,000, in either direction.",
-        cmd: `xdb records list xdb://household/transactions --filter 'amount_paise > 500000' --fields _id,description,amount_paise`,
-        tty: true,
-      },
-      {
-        note: "The BigBasket charge on 3 August was ₹2,340.50. Patch one field.",
-        cmd: `xdb records update xdb://household/transactions/hdfc-20260803-1 --json '{"amount_paise":234050}'`,
-        tty: true,
-      },
-      {
-        note: "A rupee string where the schema wants paise fails before anything is written.",
-        cmd: `xdb records update xdb://household/transactions/hdfc-20260803-1 --json '{"amount_paise":"2340.50"}' --dry-run -o json`,
-        exit: 1,
-      },
-    ],
-  },
   {
     id: "issues",
     label: "Issue tracker",
-    title: "Triage an issue tracker",
-    task: "issue-tracker",
-    files: () => ({ "issues.ndjson": ndjson(issues()) }),
+    title: "Model issues, blockers, and filters",
+    files: () => ({}),
     steps: [
       {
-        note: "Twelve issues from a Linear-style export.",
-        cmd: `xdb schemas create xdb://tracker/issues --json '{"fields":{"title":{"type":"string","required":true},"state":{"type":"string","indexed":true},"priority":{"type":"string"},"labels":{"type":"array","elem_type":"string"},"assignee":{"type":"string"},"created_at":{"type":"time"}}}' --quiet`,
-      },
-      { cmd: "xdb import --uri xdb://tracker/issues -f issues.ndjson", tty: true },
-      {
-        note: "Open issues that nobody owns.",
-        cmd: `xdb records list xdb://tracker/issues --filter 'state == "open" && !has(assignee)' --fields _id,priority,title`,
+        note: "Declare typed fields with defaults and a self-referential blocks edge.",
+        cmd: `xdb schemas create --uri issues --json '{"fields":{"title":{"type":"string","required":true},"state":{"type":"string","default":"open","indexed":true},"priority":{"type":"int","default":2}},"edges":{"blocks":{"target":"issues"}}}'`,
         tty: true,
       },
       {
-        note: "Give all of them to rohan in one batch.",
-        cmd: `xdb records list xdb://tracker/issues --filter 'state == "open" && !has(assignee)' -o ndjson | jq -c '{op: "records.update", uri: ("xdb://tracker/issues/" + ._id), data: {assignee: "rohan"}}' | xdb batch -`,
-      },
-      {
-        note: "Raise #9 to P0.",
-        cmd: `xdb records update xdb://tracker/issues/9 --json '{"priority":"P0"}'`,
+        note: "Write three issues. Omitted state takes its schema default.",
+        cmd: `xdb put --uri issues/i-1 --json '{"title":"Per-namespace SQLite files","priority":1}'`,
         tty: true,
       },
       {
-        note: "Open issues for priya.",
-        cmd: `xdb records list xdb://tracker/issues --filter 'assignee == "priya" && state == "open"' --fields _id,priority,title`,
+        cmd: `xdb put --uri issues/i-2 --json '{"title":"Declarative schema diff","priority":1}'`,
+        tty: true,
+      },
+      {
+        cmd: `xdb put --uri issues/i-3 --json '{"title":"CLI batch transactions","priority":2}'`,
+        tty: true,
+      },
+      {
+        note: "Link a blocking chain: i-1 blocks i-2, and i-2 blocks i-3.",
+        cmd: "xdb link --src issues/i-1 --edge blocks --dst issues/i-2",
+        tty: true,
+      },
+      {
+        cmd: "xdb link --src issues/i-2 --edge blocks --dst issues/i-3",
+        tty: true,
+      },
+      {
+        note: "Walk every transitive blocker from i-1 with cycle-safe minimum depth.",
+        cmd: "xdb walk --uri issues/i-1 --edge blocks",
+        tty: true,
+      },
+      {
+        note: "Filter open priority-1 issues with a JSON query.",
+        cmd: `xdb ls --uri issues --filter '{"state":"open","priority":{"lte":1}}' --order title`,
+        tty: true,
+      },
+    ],
+  },
+  {
+    id: "migrations",
+    label: "Citations & migrations",
+    title: "Evolve schemas and link citations",
+    files: () => ({
+      "schemas/papers.json": json(PAPERS_V1),
+      "schemas-v2/papers.json": json(PAPERS_V2),
+      "seed.ndjson": ndjson(CITATIONS_SEED),
+    }),
+    steps: [
+      {
+        note: "Apply a declarative schema directory to the store.",
+        cmd: "cat schemas/papers.json",
+      },
+      {
+        cmd: "xdb schema apply --dir schemas",
+        tty: true,
+      },
+      {
+        note: "Load papers and citation edges together in one atomic transaction.",
+        cmd: "cat seed.ndjson",
+      },
+      {
+        cmd: "cat seed.ndjson | xdb batch -",
+        tty: true,
+      },
+      {
+        note: "Add an indexed venue field and inspect the generated SQL migration plan.",
+        cmd: "xdb schema diff --dir schemas-v2 -o json",
+      },
+      {
+        cmd: "xdb schema apply --dir schemas-v2",
+        tty: true,
+      },
+      {
+        note: "List inbound citations to Codd (1970) with edge properties and hydrated records.",
+        cmd: "xdb links --uri papers/codd-1970 --edge papers.cites --in --include-records",
+        tty: true,
+      },
+    ],
+  },
+  {
+    id: "namespaces",
+    label: "Namespaces & KV",
+    title: "Isolate namespaces and KV prefs",
+    files: () => ({}),
+    steps: [
+      {
+        note: "Create a strict schema in the default namespace.",
+        cmd: `xdb schemas create --uri posts --json '{"fields":{"title":{"type":"string","required":true}}}'`,
+        tty: true,
+      },
+      {
+        note: "Create a KV schema in the isolated workspace namespace.",
+        cmd: "xdb schemas create --uri xdb://workspace/prefs --mode kv",
+        tty: true,
+      },
+      {
+        note: "Patch dotted keys onto a record without declaring columns upfront.",
+        cmd: `xdb patch --uri xdb://workspace/prefs/u-1 --json '{"theme":"dark","editor.tab_size":2}'`,
+        tty: true,
+      },
+      {
+        note: "Patch one more key; existing keys stay intact and _version increments.",
+        cmd: `xdb patch --uri xdb://workspace/prefs/u-1 --json '{"editor.wrap":true}'`,
+        tty: true,
+      },
+      {
+        note: "Read a single attribute directly with #attr.",
+        cmd: "xdb get --uri 'xdb://workspace/prefs/u-1#editor.tab_size' -o json",
+      },
+      {
+        note: "List every namespace in the store. On SQLite, each namespace is its own .db file.",
+        cmd: "xdb ls",
         tty: true,
       },
     ],
   },
 ];
 
-// ---------- recording ----------
-
 function record(episode) {
-  // macOS limits the path of a Unix socket to 104 bytes, so the daemon
-  // socket must be in a short directory.
-  const home = mkdtempSync("/tmp/xdb-demo-");
+  const dir = mkdtempSync(join(tmpdir(), "xdb-demo-"));
+  const store = join(dir, "store");
   const env = {
     ...process.env,
-    HOME: home,
+    HOME: dir,
+    XDB_STORE: store,
     PATH: `${dirname(xdb)}:${process.env.PATH}`,
   };
 
+  const withStore = (cmd) =>
+    cmd.startsWith("xdb ") ? `xdb --store "${store}" ${cmd.slice(4)}` : cmd;
+
   const sh = (cmd) => {
     const result = spawnSync("/bin/sh", ["-c", `${cmd} 2>&1`], {
-      cwd: home,
+      cwd: dir,
       env,
       encoding: "utf8",
     });
     return { text: result.stdout, exit: result.status ?? 1 };
   };
 
-  // The temporary HOME is a detail of the recording. The replay shows "~".
-  const tidy = (text) => text.replaceAll(`/private${home}`, "~").replaceAll(home, "~");
+  const tidy = (text) =>
+    text
+      .replaceAll(`/private${store}`, "~/.xdb/data")
+      .replaceAll(store, "~/.xdb/data")
+      .replaceAll(`/private${dir}`, "~")
+      .replaceAll(dir, "~");
 
   const steps = [];
 
   try {
-    const init = sh("xdb init");
-    if (init.exit !== 0) throw new Error(`xdb init failed:\n${init.text}`);
-
     for (const [name, content] of Object.entries(episode.files())) {
-      writeFileSync(join(home, name), content);
+      const target = join(dir, name);
+      mkdirSync(dirname(target), { recursive: true });
+      writeFileSync(target, content);
     }
 
     for (const step of episode.steps) {
-      const run = step.tty ? `${step.cmd} -o table` : step.cmd;
+      const base = withStore(step.cmd);
+      const run = step.tty ? `${base} -o table` : base;
       const { text, exit } = sh(run);
       const want = step.exit ?? 0;
       if (exit !== want) {
@@ -278,15 +238,13 @@ function record(episode) {
       });
     }
   } finally {
-    spawnSync(xdb, ["daemon", "stop"], { env });
-    rmSync(home, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true });
   }
 
   return {
     id: episode.id,
     label: episode.label,
     title: episode.title,
-    task: episode.task,
     steps,
   };
 }

@@ -1,0 +1,40 @@
+---
+interface Props {
+  title?: string;
+}
+
+const { title = "Parameters" } = Astro.props;
+---
+
+<div class="xdb-param-list not-content">
+  <div class="xdb-param-list-head">{title}</div>
+  <div class="xdb-param-list-body">
+    <slot />
+  </div>
+</div>
+
+<style>
+  .xdb-param-list {
+    margin-block: 1.25rem;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    background: var(--card);
+    overflow: hidden;
+  }
+
+  .xdb-param-list-head {
+    padding: 0.48rem 0.9rem;
+    font-family: var(--mono);
+    font-size: 0.68rem;
+    font-weight: 600;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: var(--muted);
+    background: var(--bg2);
+    border-bottom: 1px solid var(--line);
+  }
+
+  .xdb-param-list-body > :global(:not(:first-child)) {
+    border-top: 1px solid var(--line);
+  }
+</style>

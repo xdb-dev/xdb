@@ -1,0 +1,54 @@
+---
+interface Props {
+  verb: string;
+  signature: string;
+}
+
+const { verb, signature } = Astro.props;
+---
+
+<div class="xdb-verb-badge not-content">
+  <span class="xdb-verb-tag">{verb}</span>
+  <code class="xdb-verb-sig">{signature}</code>
+</div>
+
+<style>
+  .xdb-verb-badge {
+    display: inline-flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    max-width: 100%;
+    padding: 0.25rem 0.65rem 0.25rem 0.3rem;
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    font-family: var(--mono);
+    line-height: 1.35;
+  }
+
+  .xdb-verb-tag {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.15rem 0.48rem;
+    border-radius: 4px;
+    background: #e8ecfb;
+    border: 1px solid color-mix(in srgb, var(--accent) 28%, transparent);
+    color: var(--accent);
+    font-size: 0.7rem;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+  }
+
+  .xdb-verb-sig {
+    font-family: var(--mono);
+    font-size: 0.78rem;
+    font-weight: 500;
+    color: var(--ink);
+    background: none;
+    border: 0;
+    padding: 0;
+    overflow-wrap: anywhere;
+  }
+</style>

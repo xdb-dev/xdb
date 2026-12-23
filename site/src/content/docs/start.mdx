@@ -1,0 +1,235 @@
+---
+title: Get started
+description: Install XDB, define a schema, write and filter records, enforce version checks, and store key-value (KV) data.
+read_when:
+  - You install XDB for the first time
+  - You want a working store in the CLI or Go in five minutes
+---
+
+import CodeTabs from "../../components/docs/CodeTabs.astro";
+
+In this quickstart, you open a SQLite store, define a typed `posts` schema, write and filter records, guard concurrent updates with version checks, and store KV preferences.
+
+You need Go 1.26 or later. Go examples omit error checks for brevity; see the [Errors reference](./reference/errors.mdx) for sentinel and structured error handling.
+
+## 1. Install and open a store
+
+The `xdb` CLI and the Go SDK open the database directly with no background daemon. By default, the CLI stores SQLite namespace files in `~/.xdb/data` (`main.db` for the default namespace). Pass `--store ./data`, `--store ./app.db`, or `--store postgres://user@localhost:5432`, or set `XDB_STORE`, to target another location.
+
+<CodeTabs title="Install XDB and open a SQLite store">
+<div slot="cli">
+
+```bash
+go install github.com/xdb-dev/xdb/cmd/xdb@latest
+```
+
+</div>
+<div slot="go">
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+
+	"github.com/xdb-dev/xdb"
+	"github.com/xdb-dev/xdb/driver/sqlite"
+)
+
+func main() {
+	ctx := context.Background()
+	drv, _ := sqlite.Open("./data")
+	st, _ := xdb.Open(drv)
+	defer st.Close()
+	_ = ctx
+	_ = fmt.Println
+}
+```
+
+</div>
+</CodeTabs>
+
+## 2. Create a schema
+
+Declare a `posts` schema in the default namespace (`xdb:///posts`). Schemas default to `strict` mode, which rejects undeclared attributes and creates a typed SQL table named `posts`.
+
+<CodeTabs title="Define the posts schema">
+<div slot="cli">
+
+```bash
+xdb schemas create --uri posts --json '{
+  "fields": {
+    "title":  { "type": "string", "required": true },
+    "status": { "type": "string", "indexed": true, "default": "draft" },
+    "views":  { "type": "int" }
+  }
+}'
+```
+
+</div>
+<div slot="go">
+
+```go
+_ = st.Define(ctx, xdb.Schema("posts",
+	xdb.Field("title", xdb.String, xdb.Required),
+	xdb.Field("status", xdb.String, xdb.Indexed, xdb.Default(xdb.StringVal("draft"))),
+	xdb.Field("views", xdb.Int),
+))
+```
+
+</div>
+</CodeTabs>
+
+See the [Schemas reference](./reference/schemas.mdx) and [Schemas](../../../../docs/concepts/schemas.md) for all field types and constraints.
+
+## 3. Write a record
+
+Write `posts/p-1`. The store applies the `"draft"` default for `status`, validates every attribute against `posts`, and stamps `_version` and `_updated`.
+
+<CodeTabs title="Write posts/p-1">
+<div slot="cli">
+
+```bash
+xdb put --uri posts/p-1 --json '{"title":"Hello","views":42}'
+```
+
+</div>
+<div slot="go">
+
+```go
+rec, _ := xdb.NewRecord("posts/p-1",
+	xdb.Attr("title", "Hello"),
+	xdb.Attr("views", 42),
+)
+stored, _ := st.Put(ctx, rec)
+fmt.Println(stored.URI(), stored.Version())
+```
+
+</div>
+</CodeTabs>
+
+On a terminal, `xdb` prints an aligned table. In a pipe or with `-o json`, it prints JSON:
+
+```json
+{
+  "_uri": "xdb:///posts/p-1",
+  "_version": 1,
+  "_updated": "2026-12-19T10:00:00Z",
+  "status": "draft",
+  "title": "Hello",
+  "views": 42
+}
+```
+
+## 4. Read and filter records
+
+Fetch a full record by URI, append `#attr` to read a single attribute, or list matching records with filter predicates, ordering, and page limits.
+
+<CodeTabs title="Get a record, read one attribute, and filter a collection">
+<div slot="cli">
+
+```bash
+xdb get --uri posts/p-1
+xdb get --uri 'posts/p-1#title'
+xdb ls --uri posts --filter '{"views":{"gte":10}}' --order -views --limit 10
+```
+
+</div>
+<div slot="go">
+
+```go
+got, _ := st.Get(ctx, "posts/p-1")
+val, _ := st.GetField(ctx, "posts/p-1#title")
+title, _ := val.AsString()
+fmt.Println(got.Version(), title)
+
+page, _ := st.List(ctx, "posts",
+	xdb.Gte("views", 10),
+	xdb.OrderBy{"-views"},
+	xdb.Limit(10),
+)
+for item := range page.All() {
+	fmt.Println(item.URI())
+}
+```
+
+</div>
+</CodeTabs>
+
+See the [Records reference](./reference/records.mdx) and [Filters reference](./reference/filters.mdx) for all query operators.
+
+## 5. Patch with a version check
+
+Update only selected attributes with `patch` / `Store.Patch`. Pass `--if-version` or `xdb.IfVersion` to write only when the stored version matches what you read.
+
+<CodeTabs title="Patch posts/p-1 with optimistic concurrency">
+<div slot="cli">
+
+```bash
+xdb patch --uri posts/p-1 --if-version 1 --json '{"status":"published","views":43}'
+```
+
+</div>
+<div slot="go">
+
+```go
+patch, _ := xdb.NewRecord("posts/p-1",
+	xdb.Attr("status", "published"),
+	xdb.Attr("views", 43),
+)
+_, _ = st.Patch(ctx, patch, xdb.IfVersion(1))
+```
+
+</div>
+</CodeTabs>
+
+If another process updated `posts/p-1` first, the CLI writes `CONFLICT` to `stderr` and exits with code `1`, and Go returns an error matching `xdb.ErrConflict`:
+
+```json
+{"code":"CONFLICT","message":"stored version does not match 1","uri":"xdb:///posts/p-1"}
+```
+
+Read the record again and retry with the current `_version`. [Versioning](../../../../docs/concepts/versioning.md) defines the concurrency contract.
+
+## 6. Store key-value (KV) data
+
+Create a `kv` schema (`xdb.ModeKV`) to compile a per-schema key-value table that accepts arbitrary attributes on `patch`.
+
+<CodeTabs title="Create a KV schema and write preferences">
+<div slot="cli">
+
+```bash
+xdb schemas create --uri prefs --mode kv
+xdb patch --uri prefs/u-1 --json '{"theme":"dark","sidebar_width":280}'
+xdb get --uri 'prefs/u-1#theme'
+```
+
+</div>
+<div slot="go">
+
+```go
+_ = st.Define(ctx, xdb.Schema("prefs", xdb.ModeKV))
+
+pref, _ := xdb.NewRecord("prefs/u-1",
+	xdb.Attr("theme", "dark"),
+	xdb.Attr("sidebar_width", 280),
+)
+_, _ = st.Patch(ctx, pref)
+
+themeVal, _ := st.GetField(ctx, "prefs/u-1#theme")
+theme, _ := themeVal.AsString()
+fmt.Println(theme)
+```
+
+</div>
+</CodeTabs>
+
+## Next steps
+
+- Run `xdb describe` to inspect commands, schema keys, value types, filter operators, batch operations, and error codes offline.
+- Follow [Schemas and migrations](./guides/schemas-and-migrations.mdx) to manage declarative `schemas/*.json` files and preview SQL diffs.
+- Follow [Records and KV](./guides/records-and-kv.mdx) for attribute deletes, three-valued filter rules, and atomic batches.
+- Follow [Edges and graph queries](./guides/edges-and-graph.mdx) to model `single`, `many`, and polymorphic `*` relationships.
+- Follow [Embed XDB in Go](./guides/embed-in-go.mdx) to bind Go structs with `xdb.Collection[T]` and run transactions.
+- Look up URI rules in the [URIs reference](./reference/uris.mdx).
