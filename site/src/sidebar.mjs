@@ -18,7 +18,6 @@ const GUIDES = [
   "sqlite-postgres-and-ejecting",
   "use-with-agents",
   "embed-in-go",
-  "xdb-js",
 ];
 
 const REFERENCE = [
@@ -30,7 +29,6 @@ const REFERENCE = [
   "migrations",
   "watch",
   "errors",
-  "xdb-js",
 ];
 
 const CONCEPTS = new URL("../../docs/concepts/", import.meta.url);
@@ -99,6 +97,13 @@ export const sidebar = [
   { label: "Get started", slug: "docs/start" },
   { label: "Guides", items: guides() },
   { label: "Reference", items: reference() },
+  {
+    label: "xdb.js",
+    items: [
+      { label: "Guide", slug: "docs/js" },
+      { label: "API Reference", slug: "docs/js/reference" },
+    ],
+  },
   {
     label: "Architecture",
     collapsed: true,

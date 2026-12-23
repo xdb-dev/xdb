@@ -29,7 +29,6 @@ Follow end-to-end workflows with synced CLI and Go steps:
 - [SQLite, Postgres, and ejecting](./guides/sqlite-postgres-and-ejecting.mdx): Configure single-file, directory, or server namespace layouts, inspect generated SQL tables, and eject to plain SQL.
 - [Use XDB from an agent](./guides/use-with-agents.mdx): Discover commands and live schemas with `xdb describe`, pass explicit flags, pipe JSON and NDJSON, and parse structured errors.
 - [Embed XDB in Go](./guides/embed-in-go.mdx): Bind Go structs with `xdb.Collection[T]`, run single-namespace transactions, and implement custom storage drivers.
-- [Use XDB in TypeScript & the browser (xdb.js)](./guides/xdb-js.mdx): Run optimistic Zod collections, IndexedDB persistence, fluent live joins, React 19 hooks, and `xdb serve` daemon sync with `@xdb-dev/xdb`.
 
 ## Reference
 
@@ -43,7 +42,13 @@ Look up exact CLI flags, Go signatures, filter operators, and wire payloads:
 - [Migrations](./reference/migrations.mdx): Change classifications, `renamed_from` hints, plans, and destructive safety gates.
 - [Watch](./reference/watch.mdx): Event operations, NDJSON wire shapes, cursor formats, and log retention.
 - [Errors](./reference/errors.mdx): Error codes, CLI exit codes, JSON `stderr` payloads, and Go sentinels.
-- [xdb.js (`@xdb-dev/xdb`)](./reference/xdb-js.mdx): Package exports, `createDB`, `createCollection`, `QueryBuilder`, React hooks, `SyncAdapter`, and `xdb serve` HTTP/SSE endpoints.
+
+## xdb.js
+
+Use XDB in TypeScript and the browser with `@xdb-dev/xdb`:
+
+- [xdb.js Guide](./js/index.mdx): Install `@xdb-dev/xdb`, open `memory` or `idb` stores, define optimistic Zod collections with graph edges, run field-level live queries with React 19 hooks, and sync with `xdb serve` or LittleWork.
+- [xdb.js API Reference](./js/reference.mdx): Package exports, `createDB`, `createCollection`, `QueryBuilder`, React hooks, `SyncAdapter`, and `xdb serve` HTTP/SSE endpoints.
 
 ## Architecture
 
