@@ -1,140 +1,109 @@
 ---
 title: Types
-description: Built-in type system with typed value accessors and the SQLite column mapping.
-package: core
+description: Compact immutable 32-byte values, kinds, and SQL type mappings.
+package: github.com/xdb-dev/xdb
 ---
 
 # Types
 
-Every XDB `Value` carries type metadata. Use it to read typed values in Go and map values to SQLite columns.
+Every attribute on a [record](records.md) and every property on an [edge](edges.md) holds an `xdb.Value`. A `Value` is a 32-byte immutable struct that stores its `xdb.Kind` and scalar payload inline with zero heap allocations.
 
-## Supported Types
+## Value Kinds
 
-The user-facing type names are lowercase. Internally, XDB stores type identifiers as uppercase constants (`TID`). `TID.Lower()` returns the lowercase form for JSON output and CLI display.
+`xdb.Kind` identifies the type of a `Value` or schema `FieldDef`:
 
-| Type       | Go Type           | SQLite    | Description             |
-| ---------- | ----------------- | --------- | ----------------------- |
-| `string`   | `string`          | `TEXT`    | UTF-8 string            |
-| `integer`  | `int64`           | `INTEGER` | 64-bit signed integer   |
-| `unsigned` | `uint64`          | `INTEGER` | 64-bit unsigned integer |
-| `float`    | `float64`         | `REAL`    | 64-bit floating point   |
-| `boolean`  | `bool`            | `INTEGER` | True or false           |
-| `time`     | `time.Time`       | `INTEGER` | Date and time in UTC    |
-| `json`     | `json.RawMessage` | `TEXT`    | Arbitrary JSON data     |
-| `bytes`    | `[]byte`          | `BLOB`    | Binary data             |
-| `array`    | `[]*Value`        | `TEXT`    | Array of typed values   |
+| Kind Constant | Name | Go Type | SQLite (`STRICT`) | Postgres | JSON Wire Form |
+| ------------- | ---- | ------- | ----------------- | -------- | -------------- |
+| `xdb.KindNull` | `null` | `nil` / `xdb.Value{}` | `NULL` | `NULL` | `null` |
+| `xdb.String` | `string` | `string` | `TEXT` | `TEXT` | JSON string |
+| `xdb.Int` | `int` | `int64` | `INTEGER` | `BIGINT` | JSON integer |
+| `xdb.Float` | `float` | `float64` | `REAL` | `DOUBLE PRECISION` | JSON number |
+| `xdb.Bool` | `bool` | `bool` | `INTEGER` (`0` or `1`) | `BOOLEAN` | `true` or `false` |
+| `xdb.Bytes` | `bytes` | `[]byte` | `BLOB` | `BYTEA` | Base64 string |
+| `xdb.Time` | `time` | `time.Time` (UTC) | `TEXT` (fixed 9-digit RFC 3339) | `TIMESTAMPTZ` | RFC 3339 nano string |
+| `xdb.JSON` | `json` | `json.RawMessage` | `TEXT` (`CHECK (json_valid(...))`) | `JSONB` | Raw JSON document |
 
-`core.ValueTypes` is the ordered list of user-facing types. From the [CLI](../../cmd/xdb/cli/CONTEXT.md), you declare types in schema field definitions, for example `{"fields":{"age":{"type":"integer"}}}`. Filter predicates use the declared types. Run `xdb describe --value-types` for the live list.
+Schema fields accept all non-null kinds (`String`, `Int`, `Float`, `Bool`, `Bytes`, `Time`, `JSON`). Structured arrays and nested objects use `xdb.JSON`.
 
-## Type Identifiers
-
-A `TID` (Type ID) is a string constant that identifies a type:
-
-```go
-core.TIDString    // "STRING"
-core.TIDInteger   // "INTEGER"
-core.TIDUnsigned  // "UNSIGNED"
-core.TIDFloat     // "FLOAT"
-core.TIDBoolean   // "BOOLEAN"
-core.TIDTime      // "TIME"
-core.TIDJSON      // "JSON"
-core.TIDBytes     // "BYTES"
-core.TIDArray     // "ARRAY"
-core.TIDUnknown   // "UNKNOWN"
+```mermaid
+flowchart LR
+  accTitle: Value construction and storage encoding
+  accDescr: Go values convert via typed constructors or ValueOf into an immutable 32-byte xdb.Value, which encodes into SQLite STRICT columns, Postgres native types, or JSON.
+  GoVal["Go value"] --> Val["xdb.Value (32 bytes, immutable)"]
+  Val --> SQLite["SQLite STRICT column"]
+  Val --> PG["Postgres native column"]
+  Val --> Wire["CLI / Watch JSON"]
 ```
 
-## Values
+## Constructing Values
 
-A `Value` is a typed container. It holds the data and its type metadata.
-
-### Creating Values
-
-Typed constructors are preferred, because they do not use reflection:
+Use the typed constructors when the static Go type is known:
 
 ```go
-core.StringVal("hello")
-core.IntVal(42)
-core.UintVal(100)
-core.FloatVal(3.14)
-core.BoolVal(true)
-core.TimeVal(time.Now())
-core.JSONVal(json.RawMessage(`{"key":"val"}`))
-core.BytesVal([]byte{0x01, 0x02})
-core.ArrayVal(core.TIDString, core.StringVal("a"), core.StringVal("b"))
+s := xdb.StringVal("hello")
+n := xdb.IntVal(42)
+f := xdb.FloatVal(3.14)
+b := xdb.BoolVal(true)
+raw := xdb.BytesVal([]byte{0xde, 0xad})
+ts := xdb.TimeVal(time.Now())
+doc := xdb.JSONVal(json.RawMessage(`{"tags":["go","sql"]}`))
+nullVal := xdb.Value{} // KindNull
 ```
 
-The dynamic constructors use reflection:
+`BytesVal` and `JSONVal` copy the input slice into an immutable string on construction, so mutating the caller slice never mutates the `Value`. `TimeVal` normalizes the instant to UTC and stores full nanosecond precision inline.
+
+`xdb.ValueOf(v any) (xdb.Value, error)` converts dynamic Go values without panicking:
+
+- `nil` becomes the zero null `Value{}` (`KindNull`).
+- `xdb.Value` passes through unchanged.
+- All signed integers (`int`, `int8`, `int16`, `int32`, `int64`) and unsigned integers up to `math.MaxInt64` (`uint`, `uint8`, `uint16`, `uint32`, `uint64`) become `xdb.Int`.
+- `float32` and `float64` become `xdb.Float`.
+- `string`, `bool`, `[]byte`, `time.Time`, and valid `json.RawMessage` map to their corresponding kinds.
+
+Unsupported types, unsigned integers above `math.MaxInt64`, and malformed `json.RawMessage` values return an error matching both `xdb.ErrInvalidArgument` and `xdb.ErrTypeMismatch`.
+
+## Reading Values
+
+Inspect the kind with `Kind()` and `IsNull()`, and extract the typed Go value with the `As*` methods:
 
 ```go
-v, err := core.NewValue("hello")    // returns ErrUnsupportedValue
-v := core.MustNewValue("hello")     // panics instead; for compile-time values
+v, ok := rec.Get("views")
+if ok && !v.IsNull() {
+	count, _ := v.AsInt()
+	fmt.Println(count)
+}
 ```
 
-### Accessing Values
-
-Use the `As*` methods to read a value with its type. Each method returns `(T, error)`:
+Available accessors on `xdb.Value`:
 
 ```go
-s, err := value.AsStr()    // string
-n, err := value.AsInt()    // int64
-u, err := value.AsUint()   // uint64
-f, err := value.AsFloat()  // float64
-b, err := value.AsBool()   // bool
-t, err := value.AsTime()   // time.Time
-j, err := value.AsJSON()   // json.RawMessage
-bs, err := value.AsBytes() // []byte
-a, err := value.AsArray()  // []*Value
+v.Kind()     // xdb.Kind
+v.IsNull()   // bool
+v.AsString() // (string, error)
+v.AsInt()    // (int64, error)
+v.AsFloat()  // (float64, error)
+v.AsBool()   // (bool, error)
+v.AsBytes()  // ([]byte, error), returns a fresh copy
+v.AsTime()   // (time.Time, error), UTC instant
+v.AsJSON()   // (json.RawMessage, error), returns a fresh copy
+v.Equal(w)   // bool, true when Kind and stored data match
+v.String()   // string, display formatting
 ```
 
-If the value does not have the requested type, the method returns `ErrTypeMismatch`.
+Calling an `As*` accessor on a different kind, including `KindNull`, returns an error matching `xdb.ErrTypeMismatch`. `AsBytes` and `AsJSON` allocate a fresh slice on every call so callers cannot mutate internal storage.
 
-A nil `*Value` is an attribute that is explicitly set to null. The `As*`
-methods on a nil `*Value` return the zero value with no error. The same `As*`
-methods on a nil [Tuple](tuples.md) return `ErrAttrNotFound`. A nil tuple
-means that the attribute is absent, which is different from an explicit null.
-See [Tuples](tuples.md#typed-value-accessors).
+## Precision and Equality Notes
 
-### Inspecting Values
-
-```go
-value.Type()   // Type — type metadata
-value.IsNil()  // bool — true if the value is nil
-```
-
-Use `As*` methods for type-safe access. `Unwrap()` returns a raw `any` value without a type guarantee.
-
-## Array Types
-
-Arrays carry an element type:
-
-```go
-arrType := core.NewArrayType(core.TIDString) // ARRAY<STRING>
-arrType.ID()           // TIDArray
-arrType.ElemTypeID()   // TIDString
-```
-
-In [Schema](schemas.md) definitions, every array field must declare its
-element type with the `elem_type` JSON property. In Go, the element type is
-part of the `Type` of the field, built with `core.NewArrayType`. The element
-type is required in all modes. It is immutable after the field exists. See
-[Schemas -> Array fields](schemas.md#array-fields).
-
-## SQLite Type Mapping
-
-The SQLite driver is the only driver that maps XDB types to database column types. The mapping lives in `store/xdbsqlite/internal/sql`:
-
-- `SQLiteTypeName` returns the column type from the table above. A `strict` or `dynamic` schema gets a column table with one column per field. A `flexible` schema and schema-free records get a key-value table. The key-value table stores each value in its native SQLite storage class, with `_type` and `_elem` columns that record the XDB type.
-
-- The `Value` type implements `driver.Valuer` and `sql.Scanner`. It converts a `*core.Value` to a SQL parameter on write and back to a `*core.Value` on read. A `boolean` is stored as `0` or `1`. A `time` is stored as Unix milliseconds. A `json` value is stored as text. An `array` is stored as a JSON array in text form.
-
-The other drivers (memory, filesystem, redis) have no column types. See [Drivers](drivers.md).
+- Equality: `v.Equal(other)` (and `v == other`) compares kind and exact representation. `Time` values compare as UTC instants. `Float` values compare by IEEE-754 bits, so `NaN` equals `NaN` and `0.0` differs from `-0.0`.
+- SQLite timestamps: SQLite stores `Time` values in UTC using the fixed-width layout `2006-01-02T15:04:05.000000000Z` (years `0000` through `9999`), preserving full nanoseconds while ensuring lexicographical text order matches chronological order.
+- Postgres timestamps: Postgres `TIMESTAMPTZ` has microsecond resolution. The Postgres driver truncates `Time` attributes and edge properties to microseconds on write so a stored record always equals the record read back.
 
 ## Related Concepts
 
-- [Tuples](tuples.md): Tuples carry typed values
+- [Records](records.md): Constructing records with `Attr` and reading attributes with `Get`
 
-- [Schemas](schemas.md): Field definitions reference type IDs
+- [Schemas](schemas.md): Declaring field kinds and default values
 
-- [Encoding](encoding.md): Type conversion during JSON serialization
+- [Filters](filters.md): Numeric and RFC 3339 time coercion during filtering
 
-- [Stores](stores.md): The store facade that the drivers sit behind
+- [Ejectability](ejectability.md): How kinds map to SQLite and Postgres columns

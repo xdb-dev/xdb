@@ -1,0 +1,1276 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>XDB — Storage-Neutral Design (SQLite &amp; Postgres)</title>
+<style>
+  :root {
+    --bg: var(--background, #ffffff);
+    --fg: var(--foreground, #111318);
+    --surface: var(--card, #f7f8fa);
+    --surface-fg: var(--card-foreground, #111318);
+    --sub: var(--muted, #eef0f4);
+    --sub-fg: var(--muted-foreground, #5a6270);
+    --acc: var(--primary, #2563eb);
+    --acc-fg: var(--primary-foreground, #ffffff);
+    --line: var(--border, #e2e6ee);
+    --rad: var(--radius, 10px);
+    --c1: var(--chart-1, #2563eb);
+    --c2: var(--chart-2, #0d9488);
+    --c3: var(--chart-3, #7c3aed);
+    --sans: var(--font-sans, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif);
+    --mono: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace);
+  }
+
+  * { box-sizing: border-box; }
+
+  body {
+    margin: 0;
+    padding: 0;
+    font-family: var(--sans);
+    color: var(--fg);
+    background: transparent;
+    font-size: 14px;
+    line-height: 1.55;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .wrap {
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+  }
+
+  .topbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 14px 16px;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: var(--rad);
+  }
+
+  .topbar-meta {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .topbar-title {
+    font-size: 15px;
+    font-weight: 650;
+    letter-spacing: -0.01em;
+  }
+
+  .topbar-sub {
+    font-size: 12.5px;
+    color: var(--sub-fg);
+  }
+
+  .segmented {
+    display: inline-flex;
+    background: var(--sub);
+    padding: 3px;
+    border-radius: 8px;
+    border: 1px solid var(--line);
+    gap: 2px;
+  }
+
+  .segmented button {
+    border: 0;
+    background: transparent;
+    color: var(--sub-fg);
+    font-family: var(--sans);
+    font-size: 12.5px;
+    font-weight: 600;
+    padding: 5px 12px;
+    border-radius: 6px;
+    cursor: pointer;
+    transition: background 0.12s, color 0.12s;
+  }
+
+  .segmented button.active {
+    background: var(--acc);
+    color: var(--acc-fg);
+  }
+
+  section {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: var(--rad);
+    padding: 16px;
+  }
+
+  .sec-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 12px;
+  }
+
+  h2 {
+    margin: 0;
+    font-size: 15px;
+    font-weight: 650;
+    letter-spacing: -0.01em;
+  }
+
+  .sec-note {
+    font-size: 12px;
+    color: var(--sub-fg);
+  }
+
+  p {
+    margin: 0 0 10px 0;
+    color: var(--surface-fg);
+  }
+
+  p:last-child { margin-bottom: 0; }
+
+  .grid-3 {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 10px;
+  }
+
+  .stack-code {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  @media (max-width: 640px) {
+    .grid-3 { grid-template-columns: 1fr; }
+  }
+
+  .mini-card {
+    background: var(--bg);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .badge {
+    display: inline-flex;
+    align-items: center;
+    width: fit-content;
+    font-family: var(--mono);
+    font-size: 11px;
+    font-weight: 600;
+    padding: 2px 7px;
+    border-radius: 999px;
+    border: 1px solid var(--line);
+    background: var(--sub);
+    color: var(--fg);
+  }
+
+  .badge.b-strict { border-color: color-mix(in srgb, var(--c1) 45%, var(--line)); color: var(--c1); }
+  .badge.b-kv     { border-color: color-mix(in srgb, var(--c2) 45%, var(--line)); color: var(--c2); }
+  .badge.b-edge   { border-color: color-mix(in srgb, var(--c3) 45%, var(--line)); color: var(--c3); }
+
+  .mini-title {
+    font-weight: 600;
+    font-size: 13.5px;
+  }
+
+  .mini-desc {
+    font-size: 12.5px;
+    color: var(--sub-fg);
+    margin: 0;
+  }
+
+  .kv-list {
+    margin: 4px 0 0 0;
+    padding: 0;
+    list-style: none;
+    font-size: 12px;
+    color: var(--sub-fg);
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+
+  .kv-list strong {
+    color: var(--fg);
+    font-weight: 600;
+  }
+
+  .diagram-box {
+    background: var(--bg);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    padding: 12px;
+    margin-bottom: 12px;
+    overflow-x: auto;
+  }
+
+  .diagram-box svg {
+    display: block;
+    width: 100%;
+    height: auto;
+    max-width: 680px;
+    margin: 0 auto;
+  }
+
+  .tbl-wrap {
+    overflow-x: auto;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: var(--bg);
+  }
+
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 12.5px;
+  }
+
+  th, td {
+    text-align: left;
+    padding: 8px 10px;
+    border-bottom: 1px solid var(--line);
+    vertical-align: top;
+  }
+
+  tr:last-child td { border-bottom: 0; }
+
+  th {
+    background: var(--sub);
+    color: var(--sub-fg);
+    font-weight: 600;
+    font-size: 11.5px;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+    white-space: nowrap;
+  }
+
+  code {
+    font-family: var(--mono);
+    font-size: 12px;
+    background: var(--sub);
+    padding: 1px 5px;
+    border-radius: 4px;
+  }
+
+  pre {
+    margin: 0;
+    padding: 12px;
+    background: var(--bg);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    overflow-x: auto;
+    font-family: var(--mono);
+    font-size: 12px;
+    line-height: 1.5;
+    color: var(--fg);
+  }
+
+  pre code {
+    background: transparent;
+    padding: 0;
+    font-size: inherit;
+  }
+
+  .tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-bottom: 10px;
+  }
+
+  .tab-btn {
+    border: 1px solid var(--line);
+    background: var(--bg);
+    color: var(--sub-fg);
+    font-family: var(--sans);
+    font-size: 12px;
+    font-weight: 600;
+    padding: 5px 10px;
+    border-radius: 6px;
+    cursor: pointer;
+  }
+
+  .tab-btn.active {
+    background: var(--acc);
+    color: var(--acc-fg);
+    border-color: var(--acc);
+  }
+
+  .code-label {
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--sub-fg);
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+    margin-bottom: 5px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+
+  .pill {
+    font-family: var(--mono);
+    font-size: 11px;
+    font-weight: 600;
+    padding: 1px 6px;
+    border-radius: 4px;
+    background: var(--sub);
+    color: var(--fg);
+    text-transform: none;
+    letter-spacing: 0;
+  }
+
+  .callout {
+    background: var(--bg);
+    border: 1px solid var(--line);
+    border-left: 3px solid var(--acc);
+    border-radius: 6px;
+    padding: 10px 12px;
+    font-size: 12.5px;
+    margin-top: 10px;
+  }
+
+  .eject-steps {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 10px;
+  }
+
+  @media (max-width: 640px) {
+    .eject-steps { grid-template-columns: 1fr; }
+  }
+
+  .step-num {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 20px;
+    height: 20px;
+    border-radius: 999px;
+    background: var(--acc);
+    color: var(--acc-fg);
+    font-size: 11px;
+    font-weight: 700;
+    margin-right: 6px;
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <!-- Top Bar -->
+  <div class="topbar">
+    <div class="topbar-meta">
+      <div class="topbar-title">XDB — Storage-Neutral DX over Ejectable SQL</div>
+      <div class="topbar-sub">One Schema primitive (Fields + Edges + Mode) mapped to per-schema relational, KV, and edge tables</div>
+    </div>
+    <div class="segmented" role="tablist" aria-label="SQL Dialect">
+      <button type="button" class="dialect-btn active" data-dialect="sqlite">SQLite</button>
+      <button type="button" class="dialect-btn" data-dialect="postgres">Postgres</button>
+    </div>
+  </div>
+
+  <!-- Section 1: Mental Model -->
+  <section>
+    <div class="sec-head">
+      <h2>1. Storage-Neutral Model -&gt; Physical Tables</h2>
+      <span class="sec-note">Callers declare intent; the backend picks the table shape</span>
+    </div>
+
+    <div class="diagram-box">
+      <svg viewBox="0 0 680 192" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="XDB storage-neutral architecture">
+        <defs>
+          <marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="currentColor" opacity="0.45"/>
+          </marker>
+        </defs>
+        <g font-family="var(--sans)" font-size="11.5" fill="currentColor">
+          <!-- Layer 1: Surface -->
+          <rect x="8" y="8" width="205" height="38" rx="7" fill="var(--surface)" stroke="var(--line)"/>
+          <text x="110" y="25" text-anchor="middle" font-weight="650">Go SDK (storage-neutral)</text>
+          <text x="110" y="39" text-anchor="middle" font-size="10" fill="var(--sub-fg)">Schema · Field · Edge · Store</text>
+
+          <rect x="237" y="8" width="205" height="38" rx="7" fill="var(--surface)" stroke="var(--line)"/>
+          <text x="340" y="25" text-anchor="middle" font-weight="650">Direct CLI</text>
+          <text x="340" y="39" text-anchor="middle" font-size="10" fill="var(--sub-fg)">get · ls · put · patch · link · walk</text>
+
+          <rect x="467" y="8" width="205" height="38" rx="7" fill="var(--surface)" stroke="var(--line)"/>
+          <text x="570" y="25" text-anchor="middle" font-weight="650">Optional xdb serve</text>
+          <text x="570" y="39" text-anchor="middle" font-size="10" fill="var(--sub-fg)">HTTP JSON + SSE watch</text>
+
+          <line x1="110" y1="46" x2="110" y2="68" stroke="currentColor" stroke-opacity="0.35" stroke-width="1.4" marker-end="url(#arr)"/>
+          <line x1="340" y1="46" x2="340" y2="68" stroke="currentColor" stroke-opacity="0.35" stroke-width="1.4" marker-end="url(#arr)"/>
+          <line x1="570" y1="46" x2="570" y2="68" stroke="currentColor" stroke-opacity="0.35" stroke-width="1.4" marker-end="url(#arr)"/>
+
+          <!-- Layer 2: Core -->
+          <rect x="8" y="70" width="664" height="38" rx="7" fill="var(--sub)" stroke="var(--line)"/>
+          <text x="340" y="87" text-anchor="middle" font-weight="650">xdb Core (stdlib only)  ·  Dialect: SQLite | Postgres</text>
+          <text x="340" y="101" text-anchor="middle" font-size="10" fill="var(--sub-fg)">URI  ·  Value  ·  Record  ·  Schema (Fields + Edges + Mode)  ·  JSON Query &amp; SQL Compiler</text>
+
+          <line x1="92"  y1="108" x2="92"  y2="130" stroke="currentColor" stroke-opacity="0.35" stroke-width="1.4" marker-end="url(#arr)"/>
+          <line x1="258" y1="108" x2="258" y2="130" stroke="currentColor" stroke-opacity="0.35" stroke-width="1.4" marker-end="url(#arr)"/>
+          <line x1="424" y1="108" x2="424" y2="130" stroke="currentColor" stroke-opacity="0.35" stroke-width="1.4" marker-end="url(#arr)"/>
+          <line x1="588" y1="108" x2="588" y2="130" stroke="currentColor" stroke-opacity="0.35" stroke-width="1.4" marker-end="url(#arr)"/>
+
+          <!-- Layer 3: Physical SQL -->
+          <rect x="8" y="132" width="166" height="52" rx="7" fill="var(--surface)" stroke="var(--c1)"/>
+          <text x="91" y="150" text-anchor="middle" font-weight="650" fill="var(--c1)">Strict Schema</text>
+          <text x="91" y="164" text-anchor="middle" font-family="var(--mono)" font-size="10">users, posts</text>
+          <text x="91" y="177" text-anchor="middle" font-size="9.5" fill="var(--sub-fg)">cols + Single edge FKs</text>
+
+          <rect x="184" y="132" width="150" height="52" rx="7" fill="var(--surface)" stroke="var(--c2)"/>
+          <text x="259" y="150" text-anchor="middle" font-weight="650" fill="var(--c2)">KV Schema</text>
+          <text x="259" y="164" text-anchor="middle" font-family="var(--mono)" font-size="10">prefs, config</text>
+          <text x="259" y="177" text-anchor="middle" font-size="9.5" fill="var(--sub-fg)">per-schema (id, attr, val)</text>
+
+          <rect x="344" y="132" width="160" height="52" rx="7" fill="var(--surface)" stroke="var(--c3)"/>
+          <text x="424" y="150" text-anchor="middle" font-weight="650" fill="var(--c3)">Many Edges</text>
+          <text x="424" y="164" text-anchor="middle" font-family="var(--mono)" font-size="10">posts_edges, tasks_edges</text>
+          <text x="424" y="177" text-anchor="middle" font-size="9.5" fill="var(--sub-fg)">(src, rel, dst, props) + rev idx</text>
+
+          <rect x="514" y="132" width="158" height="52" rx="7" fill="var(--surface)" stroke="var(--line)" stroke-dasharray="4 3"/>
+          <text x="593" y="150" text-anchor="middle" font-weight="650">_xdb_schemas / _events</text>
+          <text x="593" y="164" text-anchor="middle" font-family="var(--mono)" font-size="10">internal metadata</text>
+          <text x="593" y="177" text-anchor="middle" font-size="9.5" fill="var(--sub-fg)">safe to DROP on eject</text>
+        </g>
+      </svg>
+    </div>
+
+    <div class="grid-3">
+      <div class="mini-card">
+        <span class="badge b-strict">ModeStrict (default)</span>
+        <div class="mini-title">Declared Fields</div>
+        <p class="mini-desc">Fixed attributes + single edges become a standard relational table with SQL indexes and FKs.</p>
+        <ul class="kv-list">
+          <li><strong>API:</strong> <code>xdb.Schema("posts", ...)</code></li>
+          <li><strong>SQL:</strong> table <code>posts</code></li>
+          <li><strong>Filter:</strong> Compiled SQL <code>WHERE</code></li>
+        </ul>
+      </div>
+
+      <div class="mini-card">
+        <span class="badge b-kv">xdb.ModeKV</span>
+        <div class="mini-title">Arbitrary Attributes</div>
+        <p class="mini-desc">Config, prefs, and flags backed by a dedicated per-schema key-value table. Rejects declared fields and Single edges.</p>
+        <ul class="kv-list">
+          <li><strong>API:</strong> <code>xdb.Schema("prefs", xdb.ModeKV)</code></li>
+          <li><strong>SQL:</strong> table <code>prefs (id, attr, value)</code></li>
+          <li><strong>Keys:</strong> Dotted attributes like <code>ui.theme</code></li>
+        </ul>
+      </div>
+
+      <div class="mini-card">
+        <span class="badge b-edge">xdb.Edge(...)</span>
+        <div class="mini-title">Edges Inside Schema</div>
+        <p class="mini-desc">One primitive for all links: <code>Single()</code> is a FK column; many-to-many gets its own edge table.</p>
+        <ul class="kv-list">
+          <li><strong>Single:</strong> <code>author_id REFERENCES</code></li>
+          <li><strong>Many:</strong> <code>posts_edges (src, rel, dst)</code></li>
+          <li><strong>Walk:</strong> <code>WITH RECURSIVE</code> CTE</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <!-- Section 2: Type System -->
+  <section>
+    <div class="sec-head">
+      <h2>2. Value Types &amp; Core Structs</h2>
+      <span class="sec-note">7 value types (Edge replaces Ref) · immutable values · typed options</span>
+    </div>
+
+    <div class="tbl-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>XDB Type</th>
+            <th>Go Type</th>
+            <th id="col-sql-head">SQLite Column</th>
+            <th>JSON / CLI</th>
+            <th>Notes</th>
+          </tr>
+        </thead>
+        <tbody id="types-tbody"></tbody>
+      </table>
+    </div>
+
+    <div class="stack-code" style="margin-top: 12px;">
+      <div>
+        <div class="code-label">Immutable Core Types &amp; Typed Options <span class="pill">stdlib only · no panics</span></div>
+<pre><code>type URI struct {
+    ns, schema, id, attr string // immutable value type, comparable with ==
+}
+
+// 32-byte compact immutable union: zero heap allocs for scalars &amp; full Time range
+type Value struct {
+    kind Kind
+    nsec int32  // fits in padding after kind; Time nanoseconds
+    num  uint64 // int64, float64 bits, bool (0/1), or Time Unix seconds
+    str  string // String, immutable copy of Bytes, or immutable copy of JSON
+}
+
+type Record struct {
+    uri     URI
+    version int64
+    updated time.Time
+    attrs   map[string]Value // unexported; read via Get / Attrs()
+}
+
+// Concrete option types (no With* functions)
+type Mode string        // ModeStrict | ModeKV (implements SchemaOption)
+type Cardinality string // Many | Single (implements EdgeOption)
+type Default Value      // implements FieldOption</code></pre>
+      </div>
+      <div>
+        <div class="code-label">Namespace &amp; Edge -&gt; Physical Table Name <span class="pill" id="ns-pill">SQLite</span></div>
+<pre><code id="ns-mapping-code"></code></pre>
+      </div>
+    </div>
+  </section>
+
+  <!-- Section 3: Go & CLI DX -->
+  <section>
+    <div class="sec-head">
+      <h2>3. Storage-Neutral DX (Go SDK &amp; Direct CLI)</h2>
+      <span class="sec-note">Zero SQL terms in caller code · typed options everywhere</span>
+    </div>
+
+    <div class="tabs" id="dx-tabs">
+      <button type="button" class="tab-btn active" data-dx="schema">Schema + Edges</button>
+      <button type="button" class="tab-btn" data-dx="filter">JSON Query Filters</button>
+      <button type="button" class="tab-btn" data-dx="kv">KV Schema (Prefs)</button>
+      <button type="button" class="tab-btn" data-dx="graph">Link, Neighbors &amp; Walk</button>
+      <button type="button" class="tab-btn" data-dx="watch">Direct Watch</button>
+      <button type="button" class="tab-btn" data-dx="tx">Tx &amp; IfVersion</button>
+    </div>
+
+    <div class="stack-code">
+      <div>
+        <div class="code-label">Go SDK <span class="pill">only xdb.Open knows the backend</span></div>
+        <pre><code id="dx-go"></code></pre>
+      </div>
+      <div>
+        <div class="code-label">CLI <span class="pill">direct store · no mandatory daemon</span></div>
+        <pre><code id="dx-cli"></code></pre>
+      </div>
+    </div>
+  </section>
+
+  <!-- Section 4: Underlying Tables (DDL) -->
+  <section>
+    <div class="sec-head">
+      <h2>4. Underlying Tables (DDL)</h2>
+      <span class="sec-note">Showing <strong class="dialect-label">SQLite</strong> DDL</span>
+    </div>
+
+    <div class="tabs" id="ddl-tabs">
+      <button type="button" class="tab-btn active" data-ddl="strict">Strict Schema (users, posts)</button>
+      <button type="button" class="tab-btn" data-ddl="kv">KV Schema (prefs)</button>
+      <button type="button" class="tab-btn" data-ddl="edges">Schema Edges (posts_edges)</button>
+      <button type="button" class="tab-btn" data-ddl="events">Events (_xdb_events)</button>
+      <button type="button" class="tab-btn" data-ddl="catalog">Catalog (_xdb_schemas)</button>
+    </div>
+
+    <pre><code id="ddl-code"></code></pre>
+    <div class="callout" id="ddl-note"></div>
+  </section>
+
+  <!-- Section 5: Underlying SQL Queries -->
+  <section>
+    <div class="sec-head">
+      <h2>5. Underlying SQL Queries</h2>
+      <span class="sec-note">Parameterized SQL for <strong class="dialect-label">SQLite</strong></span>
+    </div>
+
+    <div class="tabs" id="query-tabs">
+      <button type="button" class="tab-btn active" data-q="put">Record Put</button>
+      <button type="button" class="tab-btn" data-q="patch">Patch + IfVersion</button>
+      <button type="button" class="tab-btn" data-q="list">List + Filter</button>
+      <button type="button" class="tab-btn" data-q="kv-patch">KV Schema Patch</button>
+      <button type="button" class="tab-btn" data-q="kv-get">KV Schema Get</button>
+      <button type="button" class="tab-btn" data-q="link">Edge Link</button>
+      <button type="button" class="tab-btn" data-q="neighbors">Neighbors / Backlinks</button>
+      <button type="button" class="tab-btn" data-q="walk">Multi-Hop Walk</button>
+      <button type="button" class="tab-btn" data-q="watch">Direct Watch</button>
+    </div>
+
+    <div class="code-label">Operation <span class="pill" id="q-op-pill"></span></div>
+    <pre style="margin-bottom: 10px;"><code id="q-call"></code></pre>
+
+    <div class="code-label">Generated SQL <span class="pill dialect-label">SQLite</span></div>
+    <pre><code id="q-sql"></code></pre>
+  </section>
+
+  <!-- Section 6: Ejectability -->
+  <section>
+    <div class="sec-head">
+      <h2>6. Eject Path</h2>
+      <span class="sec-note">Zero data migration required</span>
+    </div>
+    <div class="eject-steps">
+      <div class="mini-card">
+        <div class="mini-title"><span class="step-num">1</span>Remove XDB</div>
+        <p class="mini-desc">Delete the Go import and CLI binary. Your DSN points at the exact same SQLite or Postgres database.</p>
+      </div>
+      <div class="mini-card">
+        <div class="mini-title"><span class="step-num">2</span>Drop Metadata</div>
+        <p class="mini-desc">Run <code>DROP TABLE _xdb_schemas, _xdb_events;</code>. Every table, index, and foreign key remains intact.</p>
+      </div>
+      <div class="mini-card">
+        <div class="mini-title"><span class="step-num">3</span>Query Directly</div>
+        <p class="mini-desc"><code>users</code>, <code>posts</code>, <code>prefs</code>, and <code>posts_edges</code> are clean idiomatic tables ready for plain SQL.</p>
+      </div>
+    </div>
+  </section>
+
+</div>
+
+<script>
+(function () {
+  var state = {
+    dialect: 'sqlite',
+    dx: 'schema',
+    ddl: 'strict',
+    q: 'put'
+  };
+
+  var TYPES = [
+    { name: 'string', go: 'string',          sqlite: 'TEXT',               postgres: 'TEXT',             wire: '"hello"',          note: 'UTF-8 text' },
+    { name: 'int',    go: 'int64',           sqlite: 'INTEGER',            postgres: 'BIGINT',           wire: '42',               note: 'Signed 64-bit (no uint)' },
+    { name: 'float',  go: 'float64',         sqlite: 'REAL',               postgres: 'DOUBLE PRECISION', wire: '3.14',             note: 'IEEE 754' },
+    { name: 'bool',   go: 'bool',            sqlite: 'INTEGER (0|1)',      postgres: 'BOOLEAN',          wire: 'true',             note: 'Native bool in Postgres' },
+    { name: 'bytes',  go: '[]byte',          sqlite: 'BLOB',               postgres: 'BYTEA',            wire: '"base64..."',      note: 'Binary payload' },
+    { name: 'time',   go: 'time.Time',       sqlite: 'TEXT (RFC3339Nano)', postgres: 'TIMESTAMPTZ',      wire: '"2026-12-19T..."', note: 'UTC; lex-sortable in SQLite' },
+    { name: 'json',   go: 'json.RawMessage', sqlite: 'TEXT',               postgres: 'JSONB',            wire: '{"a":[1,2]}',      note: 'Nested structs, arrays, maps' }
+  ];
+
+  var NS_CODE = {
+    sqlite:
+`// SQLite: 1 database file per namespace (<dir>/<ns>.db) — zero table prefixes
+xdb:///posts/p-1           -> main.db    / table: posts
+xdb://billing/invoices/i-1 -> billing.db / table: invoices
+
+// KV schema (ModeKV) -> per-schema KV table
+xdb:///prefs/user-1#theme  -> main.db    / table: prefs
+
+// All many-to-many edges of "posts" -> 1 edge table per schema
+posts.tags, posts.mentions -> main.db    / table: posts_edges
+
+// Isolation: single-namespace Tx (ErrCrossNamespaceTx across DBs);
+// Single/typed Many edges stay inside one namespace (SQL FKs).`,
+    postgres:
+`// Postgres: 1 database per namespace — exact parity with SQLite
+xdb:///posts/p-1           -> db: main    / table: posts
+xdb://billing/invoices/i-1 -> db: billing / table: invoices
+
+// KV schema (ModeKV) -> per-schema KV table
+xdb:///prefs/user-1#theme  -> db: main    / table: prefs
+
+// All many-to-many edges of "posts" -> 1 edge table per schema
+posts.tags, posts.mentions -> db: main    / table: posts_edges
+
+// Isolation: single-namespace Tx (ErrCrossNamespaceTx across DBs);
+// Single/typed Many edges stay inside one namespace (SQL FKs).`
+  };
+
+  var DX = {
+    schema: {
+      go:
+`// Only Open() names the backend; directory/server mode = 1 DB per namespace.
+drv, err := sqlite.Open("./data", sqlite.BusyTimeout(5*time.Second))
+store, err := xdb.Open(drv)
+defer store.Close()
+
+// Declarative schemas with typed options (zero With* functions).
+postsSchema := xdb.Schema("posts",
+    xdb.ModeStrict,
+    xdb.Description("Published and draft articles"),
+    xdb.Field("title",   xdb.String, xdb.Required),
+    xdb.Field("status",  xdb.String, xdb.Indexed, xdb.Default(xdb.StringVal("draft"))),
+    xdb.Field("summary", xdb.String, xdb.RenamedFrom("excerpt")),
+    xdb.Edge("author",   "users", xdb.Single, xdb.Required),
+    xdb.Edge("tags",     "tags"),
+    xdb.Edge("mentions", "*"),
+)
+
+// Single-namespace declarative Plan & Apply (safe-only by default).
+plan, _ := store.Plan(ctx, "", usersSchema, postsSchema)
+err = store.Apply(ctx, plan) // or store.Apply(ctx, plan, xdb.AllowDestructive)
+
+// Generic typed collection works on any xdb.Session (*Store or *Tx).
+posts := xdb.Collection[Post](store, "xdb:///posts")
+rec, err := posts.Put(ctx, "p-1", Post{Title: "First principles", Author: "u-1"})`,
+      cli:
+`# Supabase-style declarative schema workflow
+xdb schema diff  --dir schemas/
+xdb schema apply --dir schemas/ --dry-run
+xdb schema diff  --dir schemas/ --name add_post_tags --out migrations/
+xdb migrate up   --dir migrations/
+
+# Direct record operations (default ~/.xdb/data/<ns>.db)
+xdb put   posts/p-1 --json '{"title":"First principles","author":"u-1"}'
+xdb patch posts/p-1 --json '{"status":"published"}'
+xdb get   posts/p-1 --expand author
+xdb ls    posts --filter '{"status":"published"}' --order -_updated`
+    },
+    filter: {
+      go:
+`// No CEL, no custom parser: Filter directly implements ListOption.
+// Operators: eq, ne, gt, gte, lt, lte, in, contains, starts_with, ends_with, is_null
+// Combinators: $and, $or, $not (implicit AND on sibling keys)
+
+page, err := posts.List(ctx,
+    xdb.In("status", "published", "review"),
+    xdb.Gte("views", 100),
+    xdb.Or(
+        xdb.Eq("author", "u-1"),
+        xdb.Contains("title", "SQL"),
+    ),
+    xdb.OrderBy{"-_updated"},
+    xdb.Limit(20),
+)
+for item := range page.All() {
+    _ = item.Value().Title
+    _ = item.Record().Version()
+}
+
+// Or pass raw JSON directly (parsed & AND-combined by Store before Driver)
+_, err = store.List(ctx, "xdb:///posts", xdb.FilterJSON(rawFilterBytes))`,
+      cli:
+`# Shorthand equality (bare value == {"eq": value})
+xdb ls posts --filter '{"status":"published","author":"u-1"}'
+
+# Ranges, membership, string ops, and $or/$not combinators
+xdb ls posts --filter '{
+  "status": {"in": ["published", "review"]},
+  "views":  {"gte": 100, "lt": 5000},
+  "$or": [
+    {"author": "u-1"},
+    {"title": {"contains": "SQL"}}
+  ]
+}' --order -_updated --limit 20`
+    },
+    kv: {
+      go:
+`// KV schema: arbitrary dotted attributes (backed by per-schema KV table)
+err = store.Define(ctx, xdb.Schema("prefs", xdb.ModeKV))
+
+// Patch arbitrary keys via an immutable Record (zero DDL)
+patch, err := xdb.NewRecord("xdb:///prefs/user-1",
+    xdb.Attr("theme", "dark"),
+    xdb.Attr("editor.tab_size", 2),
+    xdb.Attr("editor.word_wrap", true),
+)
+rec, err := store.Patch(ctx, patch)
+
+// Single-attribute read or delete
+theme, err := store.GetField(ctx, "xdb:///prefs/user-1#theme")
+err = store.DeleteField(ctx, "xdb:///prefs/user-1#editor.word_wrap")
+
+// Full record read -> immutable Record for "user-1"
+all, err := store.Get(ctx, "xdb:///prefs/user-1")`,
+      cli:
+`# Declare a KV schema (dedicated prefs store, isolated from config)
+xdb schemas create prefs --mode kv
+
+xdb patch prefs/user-1 --json '{
+  "theme": "dark",
+  "editor.tab_size": 2,
+  "editor.word_wrap": true
+}'
+
+xdb get prefs/user-1#theme
+xdb get prefs/user-1
+xdb rm  prefs/user-1#editor.word_wrap
+xdb ls  prefs`
+    },
+    graph: {
+      go:
+`// Link & unlink via edge name declared on "posts"
+err = store.Link(ctx, "xdb:///posts/p-1", "tags", "xdb:///tags/go",
+    xdb.Props{xdb.Attr("by", "ravi")},
+)
+err = store.Unlink(ctx, "xdb:///posts/p-1", "tags", "xdb:///tags/go")
+
+// 1-hop outbound (tags of p-1) and inbound backlinks (posts tagged go)
+tags, err  := store.Neighbors(ctx, "xdb:///posts/p-1", "tags", xdb.IncludeRecords)
+posts, err := store.Backlinks(ctx, "xdb:///tags/go", "posts.tags", xdb.IncludeRecords)
+
+// Multi-hop traversal on a self-edge: xdb.Edge("blocks", "tasks")
+deps, err := store.Walk(ctx, "xdb:///tasks/t-1", "blocks", xdb.MaxDepth(4))`,
+      cli:
+`# Link and traverse edges declared on schemas
+xdb link   posts/p-1 tags tags/go --json '{"by":"ravi"}'
+xdb links  posts/p-1 tags                # outbound: tags of p-1
+xdb links  tags/go   posts.tags --in     # inbound:  posts tagged go
+xdb unlink posts/p-1 tags tags/go
+
+# Multi-hop walk (compiles to cycle-safe WITH RECURSIVE)
+xdb walk   tasks/t-1 blocks --depth 4`
+    },
+    watch: {
+      go:
+`// No daemon, no cron, no named consumers.
+// Wakes via -wal fsnotify (SQLite) or LISTEN/NOTIFY (Postgres).
+for ev, err := range store.Watch(ctx, "xdb:///posts") {
+    if err != nil {
+        return err
+    }
+    fmt.Println(ev.Op, ev.URI, ev.Cursor)
+}
+
+// Optional stateless resume using the opaque cursor from a prior event
+for ev, err := range store.Watch(ctx, "xdb:///posts", xdb.Since(lastCursor)) {
+    ...
+}`,
+      cli:
+`# Live tail directly against SQLite or Postgres (NDJSON output)
+xdb watch posts
+
+# Optional stateless resume from any event's opaque cursor
+xdb watch posts --since 142
+
+# Each line:
+# {"cursor":"143","op":"patch","uri":"xdb:///posts/p-1","version":4,"data":{"status":"published"},"ts":"..."}`
+    },
+    tx: {
+      go:
+`// Optimistic concurrency via typed option (rec.Version() is ignored on write)
+rec, err := store.Get(ctx, "xdb:///posts/p-1")
+patch, _ := xdb.NewRecord("xdb:///posts/p-1", xdb.Attr("status", "published"))
+rec, err = store.Patch(ctx, patch, xdb.IfVersion(rec.Version()))
+
+// Single-namespace atomic transaction ("" = default namespace)
+err = store.Tx(ctx, "", func(tx *xdb.Tx) error {
+    txPosts := xdb.Collection[Post](tx, "xdb:///posts")
+    if _, err := txPosts.Put(ctx, "p-2", Post{Title: "Hi", Author: "u-1"}); err != nil {
+        return err
+    }
+    return tx.Link(ctx, "xdb:///posts/p-2", "tags", "xdb:///tags/go")
+})`,
+      cli:
+`# Optimistic concurrency via --if-version
+xdb patch posts/p-1 --if-version 3 --json '{"status":"published"}'
+
+# Atomic NDJSON batch (single SQL transaction)
+cat <<'EOF' | xdb batch -
+{"op":"put",  "uri":"xdb:///posts/p-2", "data":{"title":"Hi","author":"u-1"}}
+{"op":"link", "uri":"xdb:///posts/p-2", "edge":"tags", "target":"xdb:///tags/go"}
+{"op":"patch","uri":"xdb:///stats/global", "data":{"last_post":"p-2"}}
+EOF`
+    }
+  };
+
+  var DDL = {
+    strict: {
+      sqlite:
+`CREATE TABLE users (
+    id       TEXT PRIMARY KEY,
+    email    TEXT NOT NULL UNIQUE,
+    name     TEXT NOT NULL,
+    _version INTEGER NOT NULL DEFAULT 1,
+    _updated TEXT NOT NULL
+);
+
+CREATE TABLE posts (
+    id        TEXT PRIMARY KEY,
+    title     TEXT NOT NULL,
+    status    TEXT NOT NULL DEFAULT 'draft',
+    author_id TEXT NOT NULL REFERENCES users(id), -- from Single edge "author"
+    _version  INTEGER NOT NULL DEFAULT 1,
+    _updated  TEXT NOT NULL
+);
+CREATE INDEX ix_posts_status    ON posts (status);
+CREATE INDEX ix_posts_author_id ON posts (author_id);`,
+      postgres:
+`CREATE TABLE public.users (
+    id       TEXT PRIMARY KEY,
+    email    TEXT NOT NULL UNIQUE,
+    name     TEXT NOT NULL,
+    _version BIGINT NOT NULL DEFAULT 1,
+    _updated TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE public.posts (
+    id        TEXT PRIMARY KEY,
+    title     TEXT NOT NULL,
+    status    TEXT NOT NULL DEFAULT 'draft',
+    author_id TEXT NOT NULL REFERENCES public.users(id), -- from Single edge "author"
+    _version  BIGINT NOT NULL DEFAULT 1,
+    _updated  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX ix_posts_status    ON public.posts (status);
+CREATE INDEX ix_posts_author_id ON public.posts (author_id);`,
+      note: '<strong>Strict schema + Single edge:</strong> Declared fields become typed columns. <code>xdb.Edge("author", "users", xdb.Single)</code> compiles to a real <code>author_id REFERENCES users(id)</code> column and index.'
+    },
+    kv: {
+      sqlite:
+`-- KV schema (ModeKV) -> dedicated per-schema KV table
+CREATE TABLE prefs (
+    id       TEXT NOT NULL,
+    attr     TEXT NOT NULL,
+    value    TEXT NOT NULL, -- JSON-encoded value
+    _version INTEGER NOT NULL DEFAULT 1,
+    _updated TEXT NOT NULL,
+    PRIMARY KEY (id, attr)
+);`,
+      postgres:
+`-- KV schema (ModeKV) -> dedicated per-schema KV table
+CREATE TABLE public.prefs (
+    id       TEXT NOT NULL,
+    attr     TEXT NOT NULL,
+    value    JSONB NOT NULL,
+    _version BIGINT NOT NULL DEFAULT 1,
+    _updated TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (id, attr)
+);`,
+      note: '<strong>KV schema:</strong> Setting <code>xdb.ModeKV</code> materializes a dedicated <code>(id, attr, value, _version, _updated)</code> table for arbitrary attributes. <code>SchemaDef.Validate()</code> rejects declared fields and <code>Single</code> edges on a KV schema.'
+    },
+    edges: {
+      sqlite:
+`-- Holds all Many edges declared on "posts" (e.g. rel = "tags", "mentions")
+CREATE TABLE posts_edges (
+    src      TEXT NOT NULL REFERENCES posts(id) ON DELETE CASCADE,
+    rel      TEXT NOT NULL, -- edge name declared on posts
+    dst      TEXT NOT NULL, -- target ID (typed edge) or URI path (polymorphic "*")
+    props    TEXT,          -- optional JSON object
+    _updated TEXT NOT NULL,
+    PRIMARY KEY (src, rel, dst)
+);
+CREATE INDEX ix_posts_edges_dst ON posts_edges (rel, dst, src);`,
+      postgres:
+`-- Holds all Many edges declared on "posts" (e.g. rel = "tags", "mentions")
+CREATE TABLE public.posts_edges (
+    src      TEXT NOT NULL REFERENCES public.posts(id) ON DELETE CASCADE,
+    rel      TEXT NOT NULL, -- edge name declared on posts
+    dst      TEXT NOT NULL, -- target ID (typed edge) or URI path (polymorphic "*")
+    props    JSONB,
+    _updated TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (src, rel, dst)
+);
+CREATE INDEX ix_posts_edges_dst ON public.posts_edges (rel, dst, src);`,
+      note: '<strong>One edge table per schema:</strong> Created lazily when a schema declares any <code>Many</code> edge. <code>src</code> enforces <code>REFERENCES posts(id) ON DELETE CASCADE</code> natively; same-namespace target deletion cleans up matching <code>dst</code> rows transactionally (cross-namespace polymorphic links are weak references). <code>(rel, dst, src)</code> makes backlinks a direct index seek.'
+    },
+    events: {
+      sqlite:
+`-- Append-only event log for direct watch (no daemon, no cron, no consumer table).
+-- Single-writer SQLite guarantees AUTOINCREMENT seq commits in strict order.
+CREATE TABLE _xdb_events (
+    seq     INTEGER PRIMARY KEY AUTOINCREMENT,
+    op      TEXT NOT NULL, -- 'put' | 'patch' | 'delete' | 'link' | 'unlink'
+    uri     TEXT NOT NULL, -- e.g. 'posts/p-1'
+    version INTEGER,
+    data    TEXT,          -- optional JSON snapshot / diff
+    ts      TEXT NOT NULL
+);`,
+      postgres:
+`-- Append-only event log for direct watch (no cron, no consumer table).
+-- Stores txid so MVCC snapshot diffing never misses out-of-order commits.
+CREATE TABLE public._xdb_events (
+    seq     BIGSERIAL PRIMARY KEY,
+    txid    XID8 NOT NULL DEFAULT pg_current_xact_id(),
+    op      TEXT NOT NULL, -- 'put' | 'patch' | 'delete' | 'link' | 'unlink'
+    uri     TEXT NOT NULL, -- e.g. 'posts/p-1'
+    version BIGINT,
+    data    JSONB,
+    ts      TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX ix_xdb_events_txid ON public._xdb_events (txid);`,
+      note: '<strong>Simple direct watch:</strong> One internal table, lazily pruned by age/count, safe to <code>DROP</code> on eject. SQLite wakes via <code>fsnotify</code> on <code>-wal</code> + <code>PRAGMA data_version</code>; Postgres wakes via <code>LISTEN/NOTIFY</code> and diffs <code>pg_current_snapshot()</code> so concurrent commits are never skipped.'
+    },
+    catalog: {
+      sqlite:
+`-- Only metadata table per namespace DB (no ns column needed). Safe to DROP on eject.
+CREATE TABLE _xdb_schemas (
+    name     TEXT PRIMARY KEY,
+    revision INTEGER NOT NULL DEFAULT 1,
+    def      TEXT NOT NULL -- JSON: mode, fields, edges, annotations
+);`,
+      postgres:
+`-- Only metadata table per namespace DB (no ns column needed). Safe to DROP on eject.
+CREATE TABLE _xdb_schemas (
+    name     TEXT PRIMARY KEY,
+    revision BIGINT NOT NULL DEFAULT 1,
+    def      JSONB NOT NULL -- mode, fields, edges, annotations
+);`,
+      note: '<strong>Per-namespace catalog:</strong> Because each namespace is its own database, <code>_xdb_schemas</code> needs no <code>ns</code> column. Ejecting one namespace is as simple as copying its DB and running <code>DROP TABLE _xdb_schemas, _xdb_events;</code>.'
+    }
+  };
+
+  var QUERIES = {
+    put: {
+      pill: 'Record Upsert',
+      call: 'rec, _ := xdb.NewRecord("xdb:///posts/p-1", xdb.Attr("title", "Hi"), xdb.Attr("status", "draft"), xdb.Attr("author", "u-1"))\nstore.Put(ctx, rec)',
+      sqlite:
+`INSERT INTO posts (id, title, status, author_id, _version, _updated)
+VALUES (?, ?, ?, ?, 1, ?)
+ON CONFLICT (id) DO UPDATE SET
+    title     = excluded.title,
+    status    = excluded.status,
+    author_id = excluded.author_id,
+    _version  = posts._version + 1,
+    _updated  = excluded._updated
+RETURNING _version, _updated;`,
+      postgres:
+`INSERT INTO posts (id, title, status, author_id, _version, _updated)
+VALUES ($1, $2, $3, $4, 1, now())
+ON CONFLICT (id) DO UPDATE SET
+    title     = EXCLUDED.title,
+    status    = EXCLUDED.status,
+    author_id = EXCLUDED.author_id,
+    _version  = posts._version + 1,
+    _updated  = now()
+RETURNING _version, _updated;`
+    },
+    patch: {
+      pill: 'CAS Patch',
+      call: 'patch, _ := xdb.NewRecord("xdb:///posts/p-1", xdb.Attr("status", "published"))\nstore.Patch(ctx, patch, xdb.IfVersion(3))',
+      sqlite:
+`UPDATE posts
+SET status   = ?,
+    _version = _version + 1,
+    _updated = ?
+WHERE id = ? AND _version = ?
+RETURNING _version, _updated;
+-- 0 rows returned -> check existence -> ErrNotFound or ErrConflict`,
+      postgres:
+`UPDATE posts
+SET status   = $1,
+    _version = _version + 1,
+    _updated = now()
+WHERE id = $2 AND _version = $3
+RETURNING _version, _updated;
+-- 0 rows returned -> check existence -> ErrNotFound or ErrConflict`
+    },
+    list: {
+      pill: 'JSON Query -> SQL',
+      call:
+`store.List(ctx, "xdb:///posts",
+    xdb.In("status", "published", "review"),
+    xdb.Or(xdb.Eq("author", "u-1"), xdb.Contains("title", "SQL")),
+    xdb.OrderBy{"-_updated"}, xdb.Limit(20),
+)`,
+      sqlite:
+`SELECT id, title, status, author_id, _version, _updated
+FROM posts
+WHERE status IN (?, ?)
+  AND (author_id = ? OR instr(title, ?) > 0)
+ORDER BY _updated DESC, id ASC
+LIMIT ? OFFSET ?;`,
+      postgres:
+`SELECT id, title, status, author_id, _version, _updated
+FROM posts
+WHERE status = ANY($1)
+  AND (author_id = $2 OR strpos(title, $3) > 0)
+ORDER BY _updated DESC, id ASC
+LIMIT $4 OFFSET $5;`
+    },
+    'kv-patch': {
+      pill: 'KV Schema Patch',
+      call: 'patch, _ := xdb.NewRecord("xdb:///prefs/user-1", xdb.Attr("theme", "dark"), xdb.Attr("editor.tab_size", 2))\nstore.Patch(ctx, patch)',
+      sqlite:
+`INSERT INTO prefs (id, attr, value, _version, _updated)
+VALUES (?, ?, ?, 1, ?), (?, ?, ?, 1, ?)
+ON CONFLICT (id, attr) DO UPDATE SET
+    value    = excluded.value,
+    _version = prefs._version + 1,
+    _updated = excluded._updated;`,
+      postgres:
+`INSERT INTO prefs (id, attr, value, _version, _updated)
+VALUES ($1, $2, $3::jsonb, 1, now()), ($4, $5, $6::jsonb, 1, now())
+ON CONFLICT (id, attr) DO UPDATE SET
+    value    = EXCLUDED.value,
+    _version = prefs._version + 1,
+    _updated = now();`
+    },
+    'kv-get': {
+      pill: 'KV Schema Read',
+      call: 'store.Get(ctx, "xdb:///prefs/user-1")   // or store.GetField(ctx, "xdb:///prefs/user-1#theme")',
+      sqlite:
+`-- Full record
+SELECT attr, value, _version, _updated FROM prefs WHERE id = ? ORDER BY attr ASC;
+
+-- Single attribute (#theme)
+SELECT value FROM prefs WHERE id = ? AND attr = ?;`,
+      postgres:
+`-- Full record
+SELECT attr, value, _version, _updated FROM prefs WHERE id = $1 ORDER BY attr ASC;
+
+-- Single attribute (#theme)
+SELECT value FROM prefs WHERE id = $1 AND attr = $2;`
+    },
+    link: {
+      pill: 'Edge Upsert',
+      call: 'store.Link(ctx, "xdb:///posts/p-1", "tags", "xdb:///tags/go", xdb.Props{xdb.Attr("by", "ravi")})',
+      sqlite:
+`INSERT INTO posts_edges (src, rel, dst, props, _updated)
+VALUES (?, ?, ?, ?, ?)
+ON CONFLICT (src, rel, dst) DO UPDATE SET
+    props    = excluded.props,
+    _updated = excluded._updated;`,
+      postgres:
+`INSERT INTO posts_edges (src, rel, dst, props, _updated)
+VALUES ($1, $2, $3, $4::jsonb, now())
+ON CONFLICT (src, rel, dst) DO UPDATE SET
+    props    = EXCLUDED.props,
+    _updated = now();`
+    },
+    neighbors: {
+      pill: 'Backlinks Join',
+      call: 'store.Backlinks(ctx, "xdb:///tags/go", "posts.tags", xdb.IncludeRecords)',
+      sqlite:
+`-- Direct prefix seek on ix_posts_edges_dst (rel, dst, src)
+SELECT p.id, p.title, p.status, p.author_id, p._version, p._updated, e.props
+FROM posts_edges e
+JOIN posts p ON p.id = e.src
+WHERE e.rel = ? AND e.dst = ?
+ORDER BY p.id ASC
+LIMIT ? OFFSET ?;`,
+      postgres:
+`-- Direct prefix seek on ix_posts_edges_dst (rel, dst, src)
+SELECT p.id, p.title, p.status, p.author_id, p._version, p._updated, e.props
+FROM posts_edges e
+JOIN posts p ON p.id = e.src
+WHERE e.rel = $1 AND e.dst = $2
+ORDER BY p.id ASC
+LIMIT $3 OFFSET $4;`
+    },
+    walk: {
+      pill: 'Cycle-Safe Recursive CTE',
+      call: 'store.Walk(ctx, "xdb:///tasks/t-1", "blocks", xdb.MaxDepth(4))',
+      sqlite:
+`-- Path-tracked cycle check + default MaxDepth cap (16 if omitted)
+WITH RECURSIVE walk(node, depth, path) AS (
+    SELECT dst, 1, ',' || ? || ',' || dst || ','
+    FROM tasks_edges
+    WHERE src = ? AND rel = ?
+    UNION ALL
+    SELECT e.dst, w.depth + 1, w.path || e.dst || ','
+    FROM tasks_edges e
+    JOIN walk w ON e.src = w.node
+    WHERE e.rel = ?
+      AND w.depth < ?
+      AND instr(w.path, ',' || e.dst || ',') = 0
+)
+SELECT node, MIN(depth) AS depth
+FROM walk
+GROUP BY node
+ORDER BY depth ASC, node ASC;`,
+      postgres:
+`-- Array path cycle check + default MaxDepth cap (16 if omitted)
+WITH RECURSIVE walk(node, depth, path) AS (
+    SELECT dst, 1, ARRAY[$1, dst]
+    FROM tasks_edges
+    WHERE src = $1 AND rel = $2
+    UNION ALL
+    SELECT e.dst, w.depth + 1, w.path || e.dst
+    FROM tasks_edges e
+    JOIN walk w ON e.src = w.node
+    WHERE e.rel = $2
+      AND w.depth < $3
+      AND NOT (e.dst = ANY(w.path))
+)
+SELECT node, MIN(depth) AS depth
+FROM walk
+GROUP BY node
+ORDER BY depth ASC, node ASC;`
+    },
+    watch: {
+      pill: 'Direct Watch',
+      call: 'store.Watch(ctx, "xdb:///posts")   // zero daemon, zero cron, stateless cursor',
+      sqlite:
+`-- 1. Wake on fsnotify(store.db-wal) or 250ms tick
+PRAGMA data_version; -- 1µs check; skip SELECT if unchanged
+
+-- 2. Single-writer guarantees seq commits in order
+SELECT seq, op, uri, version, data, ts
+FROM _xdb_events
+WHERE seq > ? AND uri LIKE ?
+ORDER BY seq ASC;`,
+      postgres:
+`-- 1. Writer emits NOTIFY xdb_changes inside tx (fires on COMMIT)
+-- 2. Watcher holds last pg_snapshot in memory (no cron, no consumer table)
+SELECT pg_current_snapshot(); -- capture new_snap
+
+-- 3. Gap-free MVCC diff (never misses late-committing concurrent txs)
+SELECT seq, op, uri, version, data, ts
+FROM public._xdb_events
+WHERE pg_visible_in_snapshot(txid, $1::pg_snapshot)
+  AND NOT pg_visible_in_snapshot(txid, $2::pg_snapshot)
+  AND uri LIKE $3
+ORDER BY seq ASC;`
+    }
+  };
+
+  function render() {
+    var d = state.dialect;
+    var label = d === 'sqlite' ? 'SQLite' : 'Postgres';
+
+    document.querySelectorAll('.dialect-btn').forEach(function (btn) {
+      btn.classList.toggle('active', btn.dataset.dialect === d);
+    });
+    document.querySelectorAll('.dialect-label').forEach(function (el) {
+      el.textContent = label;
+    });
+    document.getElementById('col-sql-head').textContent = label + ' Column';
+    document.getElementById('ns-pill').textContent = label;
+    document.getElementById('ns-mapping-code').textContent = NS_CODE[d];
+
+    document.getElementById('types-tbody').innerHTML = TYPES.map(function (t) {
+      return '<tr>' +
+        '<td><code>' + t.name + '</code></td>' +
+        '<td><code>' + t.go + '</code></td>' +
+        '<td><code>' + t[d] + '</code></td>' +
+        '<td><code>' + t.wire + '</code></td>' +
+        '<td>' + t.note + '</td>' +
+      '</tr>';
+    }).join('');
+
+    document.querySelectorAll('#dx-tabs .tab-btn').forEach(function (btn) {
+      btn.classList.toggle('active', btn.dataset.dx === state.dx);
+    });
+    document.getElementById('dx-go').textContent = DX[state.dx].go;
+    document.getElementById('dx-cli').textContent = DX[state.dx].cli;
+
+    document.querySelectorAll('#ddl-tabs .tab-btn').forEach(function (btn) {
+      btn.classList.toggle('active', btn.dataset.ddl === state.ddl);
+    });
+    document.getElementById('ddl-code').textContent = DDL[state.ddl][d];
+    document.getElementById('ddl-note').innerHTML = DDL[state.ddl].note;
+
+    document.querySelectorAll('#query-tabs .tab-btn').forEach(function (btn) {
+      btn.classList.toggle('active', btn.dataset.q === state.q);
+    });
+    var qObj = QUERIES[state.q];
+    document.getElementById('q-op-pill').textContent = qObj.pill;
+    document.getElementById('q-call').textContent = qObj.call;
+    document.getElementById('q-sql').textContent = qObj[d];
+  }
+
+  document.querySelectorAll('.dialect-btn').forEach(function (btn) {
+    btn.addEventListener('click', function () { state.dialect = btn.dataset.dialect; render(); });
+  });
+  document.querySelectorAll('#dx-tabs .tab-btn').forEach(function (btn) {
+    btn.addEventListener('click', function () { state.dx = btn.dataset.dx; render(); });
+  });
+  document.querySelectorAll('#ddl-tabs .tab-btn').forEach(function (btn) {
+    btn.addEventListener('click', function () { state.ddl = btn.dataset.ddl; render(); });
+  });
+  document.querySelectorAll('#query-tabs .tab-btn').forEach(function (btn) {
+    btn.addEventListener('click', function () { state.q = btn.dataset.q; render(); });
+  });
+
+  render();
+})();
+</script>
+</body>
+</html>

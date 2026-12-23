@@ -1,56 +1,43 @@
 ---
 title: Concepts
-description: One page for each part of the data model, storage, formats, and the CLI.
+description: One page for each part of the XDB data model, query layer, storage architecture, and error contract.
+package: github.com/xdb-dev/xdb
 ---
 
 # Concepts
 
-XDB stores data as [tuples](tuples.md) grouped into [records](records.md). Use these guides to understand the data model and work with it through the CLI or Go API.
-
-The [CLI reference](../../cmd/xdb/cli/CONTEXT.md) documents commands, flags, and payloads.
+XDB gives Go programs and the `xdb` CLI one schema and one URI grammar over plain SQLite and Postgres databases. Each page covers one abstraction, its Go and CLI usage, and its SQL layout.
 
 ## Data Model
 
-- [Tuples](tuples.md): The smallest unit of data in XDB
+- [URIs](uris.md): Immutable addresses for namespaces, schemas, records, and attributes
 
-- [Records](records.md): Groups of tuples that represent one entity
+- [Namespaces](namespaces.md): Database-per-namespace isolation on SQLite and Postgres
 
-- [Schemas](schemas.md): Structure definitions and validation modes
+- [Types](types.md): Compact 32-byte immutable values, kinds, and SQL column mappings
 
-- [Namespaces](namespaces.md): Logical groups of schemas
+- [Records](records.md): Immutable record values, copy-on-write updates, and generic struct collections
 
-- [Versioning](versioning.md): The `_id`, `_version`, and `_updated` system attributes, and optimistic concurrency
+- [Schemas](schemas.md): Declarative strict and KV schemas, field constraints, and JSON definitions
 
-## Addressing
+- [Edges](edges.md): Directed single and many relationships, properties, backlinks, and graph traversal
 
-- [URIs](uris.md): Unique identifiers for all XDB resources
+- [Versioning](versioning.md): Stamped record versions, update timestamps, and optimistic concurrency
 
-## Type System
+## Queries & Changes
 
-- [Types](types.md): Supported value types and typed accessors
+- [Filters](filters.md): JSON query filters, typed Go predicate constructors, and SQL pushdown
 
-## Querying
+- [Migrations](migrations.md): Declarative schema diffs, migration plans, safety gates, and SQL output
 
-- [Filters](filters.md): CEL record filters and SQL generation
+- [Watch](watch.md): Direct cross-process change streams and stateless resume cursors
 
-## Importing Types
+## Storage & Errors
 
-- [Bring Your Own Types](bring-your-own-types.md): Import protobuf, JSON Schema, and Go struct types into a schema
+- [Stores](stores.md): The Store handle, Session interface, request validation, and single-namespace transactions
 
-## Storage & Encoding
+- [Drivers](drivers.md): The backend contract, shared SQL engine, statement cache, and SQLite and Postgres drivers
 
-- [Stores](stores.md): The store facade, its middleware, and construction with `store.New`
+- [Ejectability](ejectability.md): Clean relational tables, foreign keys, and indexes that work without XDB
 
-- [Drivers](drivers.md): The storage contract that a driver implements
-
-- [Encoding](encoding.md): JSON Schema import and JSON encoding of records
-
-## Errors
-
-- [Errors](errors.md): Sentinels, the `[xdb/pkg]` prefix, and the error tag vocabulary
-
-## CLI & Daemon
-
-- [Config](config.md): Config file loading, validation, and defaults
-
-- [Daemon](daemon.md): Daemon lifecycle
+- [Errors](errors.md): Structured error codes, sentinel errors, and CLI JSON error output

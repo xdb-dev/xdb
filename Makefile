@@ -4,15 +4,15 @@ TOOLS_MODULE := $(PROJECT_DIR)/tools.mod
 # DEVELOPMENT
 .PHONY: setup build install check lint tidy
 
-SUBMODULES := $(shell find . -mindepth 2 -name go.mod -exec dirname {} \;)
+SUBMODULES := $(shell find . -mindepth 2 -not -path './site/*' -not -path './.*' -name go.mod -exec dirname {} \; | sort)
 
 setup: ##@development Setup the project and update dependencies
 	go mod tidy
 	@for mod in $(SUBMODULES); do (cd $$mod && go mod tidy); done
 
 build: ##@development Build all packages
-	go build ./...
-	@for mod in $(SUBMODULES); do (cd $$mod && go build ./...); done
+	go build -o /dev/null ./...
+	@for mod in $(SUBMODULES); do (cd $$mod && go build -o /dev/null ./...); done
 
 install: ##@development Install the xdb CLI binary
 	cd cmd/xdb && go install .
@@ -29,38 +29,17 @@ tidy: ##@development Runs go mod tidy to update dependencies
 	@for mod in $(SUBMODULES); do (cd $$mod && go mod tidy); done
 
 # TESTING
+# Set XDB_TEST_POSTGRES_DSN=postgres://localhost:5432 to include live Postgres tests.
 
-.PHONY: test bench evals
+.PHONY: test bench
 
 test: ##@testing Run all tests
 	go test -race -timeout=5m -covermode=atomic -coverprofile=coverage.out ./...
 	@for mod in $(SUBMODULES); do echo "==> testing $$mod" && (cd $$mod && go test -race -timeout=5m ./...) || exit 1; done
 
-evals: ##@testing Run the agent task evals (TASK=name[,name] MODEL=slug RUBRIC=1)
-	cd cmd/xdb && go build -o ../../bin/xdb .
-	cd internal/evals && go run . -tasks tasks $(if $(RESULTS),-results $(RESULTS)) -task "$(TASK)" -model "$(MODEL)" -binary $(PROJECT_DIR)/bin/xdb $(if $(RUBRIC),-rubric)
-
 bench: ##@testing Run all benchmarks
 	go test -bench=. -benchmem -run=^$$ -timeout=10m ./...
 	@for mod in $(SUBMODULES); do echo "==> bench $$mod" && (cd $$mod && go test -bench=. -benchmem -run=^$$ -timeout=10m ./...) || exit 1; done
-
-# SERVICES
-
-.PHONY: services-up services-down services-logs
-
-REDIS_CONTAINER := xdb-redis
-REDIS_IMAGE := redis:8-alpine
-
-services-up: ##@services Start service containers (Apple container)
-	@container system start >/dev/null 2>&1 || true
-	@container rm -f $(REDIS_CONTAINER) >/dev/null 2>&1 || true
-	container run -d --name $(REDIS_CONTAINER) -p 6379:6379 $(REDIS_IMAGE)
-
-services-down: ##@services Stop and remove service containers
-	@container rm -f $(REDIS_CONTAINER) >/dev/null 2>&1 || true
-
-services-logs: ##@services Tail service container logs
-	container logs -f $(REDIS_CONTAINER)
 
 # SITE
 

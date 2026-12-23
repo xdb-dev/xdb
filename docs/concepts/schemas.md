@@ -1,278 +1,133 @@
 ---
 title: Schemas
-description: Structure definitions with strict, flexible, and dynamic validation modes.
-package: schema
+description: Declarative schema definitions, strict and KV modes, field constraints, and JSON files.
+package: github.com/xdb-dev/xdb
 ---
 
 # Schemas
 
-A schema groups [records](records.md) and defines their fields. It specifies field types and controls how writes handle undeclared attributes.
+An `xdb.SchemaDef` declares the validation mode, typed fields, and outgoing [edges](edges.md) for a collection of [records](records.md) in a [namespace](namespaces.md). SQL drivers compile each `SchemaDef` directly into relational tables, columns, foreign keys, and indexes.
 
-## Schemas in the CLI
+## Validation Modes and Table Layouts
 
-Schemas are a resource (`xdb schemas <action>`) and also a type reference that other actions use:
+XDB supports two schema modes with a 1:1 mapping to SQL tables:
 
-- Show a live schema: `xdb describe --uri xdb://ns/schema`
+| Mode | Declared Fields & Single Edges | Arbitrary Attributes | SQL Physical Layout |
+| ---- | ------------------------------ | -------------------- | ------------------- |
+| `xdb.ModeStrict` (`"strict"`, default) | Allowed and type-checked | Rejected with `xdb.ErrSchemaViolation` | Typed column table `<schema>` |
+| `xdb.ModeKV` (`"kv"`) | Rejected by `SchemaDef.Validate()` | Accepted (including dotted keys such as `ui.theme`) | Per-schema KV table `<schema>` (`id, attr, value, _version, _updated`) |
 
-- Project fields on reads: `xdb records list xdb://ns/schema --fields _id,title`
-
-- Create from JSON: `xdb schemas create xdb://ns/schema --json '{"fields":{...}}'`
-
-See the [CLI reference](../../cmd/xdb/cli/CONTEXT.md) for the full grammar.
-
-## Schema Definition
-
-A schema definition (`Def`) contains:
-
-| Component       | Type                      | Description                                      |
-| --------------- | ------------------------- | ------------------------------------------------ |
-| URI         | `*core.URI`               | Schema location (NS + Schema)                    |
-| Fields      | `map[string]schema.Field` | Field name to field definition                   |
-| Mode        | `Mode`                    | How undeclared fields are handled                |
-| Description | `string`                  | Free-text description of the schema              |
-| Annotations | `map[string]string`       | Arbitrary key-value metadata                     |
-| Revision    | `int64`                   | Increments on each update. Drives the update CAS |
-
-### Field Definitions
-
-A `Field` has these members:
-
-| Member          | Type                | Description                                                     |
-| --------------- | ------------------- | --------------------------------------------------------------- |
-| Type        | `core.Type`         | The value type. For arrays, it also carries the element type    |
-| Required    | `bool`              | The field must be present on a full-record write                |
-| Indexed     | `bool`              | The field has an index. See [Indexed and unique fields](#indexed-and-unique-fields) |
-| Unique      | `bool`              | The field has a unique constraint. See [Indexed and unique fields](#indexed-and-unique-fields) |
-| Items       | `map[string]Field`  | The element object schema of an `ARRAY<JSON>` field. See [Object arrays](#object-arrays) |
-| Description | `string`            | Free-text description of the field                              |
-| Annotations | `map[string]string` | Arbitrary key-value metadata                                    |
-
-In JSON, the members are `type`, `elem_type`, `required`, `indexed`, `unique`, `items`, `description`, and `annotations`.
-
-```go
-// A scalar field.
-schema.Field{
-    Type:     core.NewType(core.TIDString), // expected value type
-    Required: true,                         // must be present
-}
-
-// An array field. The element type is part of the Type.
-schema.Field{
-    Type: core.NewArrayType(core.TIDString), // ARRAY<STRING>
-}
+```mermaid
+flowchart TD
+  accTitle: How a SchemaDef maps to SQL tables
+  accDescr: Strict schemas create a typed column table. KV schemas create a per-schema key-value table. Any schema with Many edges also creates a schema_edges table.
+  Def["xdb.SchemaDef"] --> Mode{"Mode?"}
+  Mode -->|ModeStrict| Col["Column table: id, fields..., edge_id..., _version, _updated"]
+  Mode -->|ModeKV| KV["KV table: id, attr, value, _version, _updated"]
+  Def --> ManyCheck{"Declares Many edges?"}
+  ManyCheck -->|Yes| Edges["Edge table: <schema>_edges"]
 ```
 
-#### Array Fields
+## Defining Schemas in Go
 
-The element type of an array field is part of its `Type`, built with
-`core.NewArrayType`. Every array field must declare one. In JSON, use the
-`elem_type` property. This rule applies in every mode, including
-`flexible`. The element type belongs to the field definition. `CreateSchema` and `UpdateSchema` reject a definition
-that omits it with `ErrInvalidField`.
-
-The type of a field, including the element type of an array, is
-immutable after the field exists. The mode of a schema is also
-immutable. `UpdateSchema` rejects a type change with `ErrImmutableField` and
-a mode change with `ErrImmutableMode`. You can add new fields and remove
-existing fields.
-
-#### Object Arrays
-
-An `ARRAY<JSON>` field can declare `Items`: the schema of each element
-object. Each element must be a JSON object. Its members type-check against
-`Items` with the same rules as top-level fields, including `Required`.
-`Items` is valid only on `ARRAY<JSON>` fields. A single nested object does
-not use `Items`. It flattens to dotted attributes, for example
-`profile.name`.
-
-#### Indexed and Unique Fields
-
-A scalar field can be marked `indexed` to make equality and `in` lookups
-faster, or `unique` to declare that its values must not repeat. Both are
-declared per field:
+Construct an immutable `SchemaDef` with `xdb.Schema`, `xdb.Field`, and `xdb.Edge`. Every option is a concrete value:
 
 ```go
-schema.Field{Type: core.NewType(core.TIDString), Indexed: true} // lookup key
-schema.Field{Type: core.NewType(core.TIDString), Unique: true}  // unique constraint
+users := xdb.Schema("users",
+	xdb.Description("Registered authors"),
+	xdb.Field("email", xdb.String, xdb.Required, xdb.Unique),
+	xdb.Field("name", xdb.String, xdb.Required),
+)
+
+posts := xdb.Schema("posts",
+	xdb.ModeStrict,
+	xdb.Field("title", xdb.String, xdb.Required),
+	xdb.Field("status", xdb.String, xdb.Indexed, xdb.Default(xdb.StringVal("draft"))),
+	xdb.Field("views", xdb.Int, xdb.Default(xdb.IntVal(0))),
+	xdb.Edge("author", "users", xdb.Single, xdb.Required),
+	xdb.Edge("tags", "tags", xdb.Many),
+)
+
+// KV schema for arbitrary per-user preferences.
+prefs := xdb.Schema("prefs", xdb.ModeKV)
+
+// Namespaced schema ("billing" namespace, "invoices" schema).
+invoices := xdb.Schema("billing/invoices",
+	xdb.Field("total", xdb.Int, xdb.Required),
+)
 ```
 
-In JSON: `{"type": "string", "indexed": true}` or `{"type": "string", "unique": true}`.
+### Field Options
 
-XDB stores both markers on every backend. Enforcement depends on the backend and storage mode.
+| Option | Type | Behavior |
+| ------ | ---- | -------- |
+| `xdb.Required` | `RequiredFlag` | Mandatory on `Put` (after defaults apply); cannot be unset by `Patch` or `DeleteField` |
+| `xdb.Indexed` | `IndexedFlag` | Creates a database index on the column for fast filtering and sorting |
+| `xdb.Unique` | `UniqueFlag` | Enforces uniqueness across non-null values (`ErrUniqueViolation`) and implies `Indexed` |
+| `xdb.Default(val)` | `Default` | Populates the field on `Put` when omitted or null; `val.Kind()` must match the field `Kind` |
+| `xdb.RenamedFrom("old")` | `RenamedFrom` | Hints to [Store.Plan](migrations.md) to rename column `old` instead of dropping and adding |
+| `xdb.Description("...")` | `Description` | Attaches human- and agent-readable documentation (stored in catalog and Postgres comments) |
 
-On SQLite, a `strict` or `dynamic` schema gets a real index on the column
-table (`CREATE INDEX`, or `CREATE UNIQUE INDEX` for `unique`). There
-`indexed` makes lookups faster, and a duplicate write on a `unique` field
-fails with `core.ErrUniqueViolation`. Memory, filesystem, Redis, and SQLite flexible schemas store both markers without applying them. These backends and modes accept duplicate values.
+## Identifier and Validation Rules
 
-Use a strict or dynamic SQLite schema when you need uniqueness enforcement.
+`def.Validate()` checks every rule and joins all faults into one error matching `xdb.ErrInvalidArgument`:
 
-Rules:
+- Plain SQL identifiers: schema, field, and edge names must match `[a-z][a-z0-9_]*` with a maximum length of 63 bytes.
+- Reserved prefixes and names: names starting with `_` are reserved for system tables and columns (`_xdb_schemas`, `_xdb_events`, `_version`, `_updated`). The field name `id` is reserved for the primary key column. Schema names ending in `_edges` are reserved for edge tables.
+- KV mode rules: a `ModeKV` schema cannot declare `fields` or `Single` edges. It can declare `Many` edges, which are stored in `<schema>_edges`.
+- Edge constraints: an edge name cannot collide with a field name. A `Single` edge `<edge>` stores its target ID in column `<edge>_id`, so it cannot collide with a field named `<edge>_id`. A `Single` edge cannot target `"*"`, and only a `Single` edge can be `Required`.
 
-- Scalar only. `indexed` and `unique` are rejected on `ARRAY` and `JSON`
-  fields with `ErrInvalidField`. Those values are serialized, and the filter
-  pushdown cannot compare them by equality.
+## Declarative JSON Format
 
-- Fixed at creation. Like `type`, the markers are immutable.
-  `UpdateSchema` rejects a change to them with `ErrImmutableField`. You can
-  add a new indexed or unique field, and you can remove one.
-
-- Omitted on a patch keeps the marker. A `schemas update` patch replaces
-  each field it names. The markers are the exception: a patch that omits
-  `indexed` or `unique` keeps the stored value, so you can edit the
-  description or the required flag of a marked field without restating the
-  marker. A patch that gives the key a new value is still rejected.
-
-- Present values only. Where `unique` is materialized, it constrains
-  present values only. Many records can omit the field, because NULL values
-  are distinct.
-
-## Modes
-
-The mode of a schema controls only undeclared fields. Declared fields are type-checked in every mode.
-
-| Mode         | Declared fields | Undeclared fields                     | Use case                          |
-| ------------ | --------------- | ------------------------------------- | --------------------------------- |
-| strict   | Type-checked    | Rejected with `ErrUnknownField`       | Production data with fixed shapes |
-| flexible | Type-checked    | Accepted and stored as-is             | Semi-structured data              |
-| dynamic  | Type-checked    | Type inferred and added to the schema | Evolving data with type safety    |
-
-`strict` is the default. A definition without a `mode` is created as `strict`.
-
-### Strict Mode
-
-Only declared fields are accepted. Values must match the declared type. An undeclared field produces `ErrUnknownField`. For an array field, the element type of the value must match the declared `elem_type`. A mismatch produces `ErrTypeMismatch`.
+Schemas serialize cleanly to and from JSON for declarative `schemas/*.json` directories and the `_xdb_schemas` catalog. Use `xdb.ParseSchemaJSON(data)` to decode with unknown-field rejection and run `Validate()` in one step:
 
 ```json
 {
-    "uri": "xdb://com.example/users",
-    "mode": "strict",
-    "fields": {
-        "name":  { "type": "string",  "required": true  },
-        "email": { "type": "string",  "required": true  },
-        "age":   { "type": "integer", "required": false },
-        "tags":  { "type": "array",   "elem_type": "string" }
-    }
+  "name": "posts",
+  "mode": "strict",
+  "description": "Blog posts",
+  "fields": {
+    "title": { "type": "string", "required": true },
+    "status": { "type": "string", "indexed": true, "default": "draft" },
+    "views": { "type": "int", "default": 0 }
+  },
+  "edges": {
+    "author": { "target": "users", "cardinality": "single", "required": true },
+    "tags": { "target": "tags", "cardinality": "many" }
+  }
 }
 ```
 
-### Flexible Mode
+When `mode` is omitted in JSON, `ParseSchemaJSON` defaults to `"strict"`. When edge `cardinality` is omitted, it defaults to `"many"`.
 
-Declared fields are type-checked, the same as in `strict` mode. Undeclared fields are accepted and stored as-is. The schema does not record them. A `flexible` schema with no fields accepts any data.
+## Registering and Inspecting Schemas
+
+For single-schema additive setup in Go, call `store.Define(ctx, def)`. `Define` plans `def` alongside existing schemas in its namespace and refuses destructive changes with `xdb.ErrDestructiveMigration`. For multi-schema diffs and controlled destructive updates, use `store.Plan` and `store.Apply` as covered in [Migrations](migrations.md).
+
+```go
+_ = store.Define(ctx, users)
+_ = store.Define(ctx, posts)
+
+def, _ := store.GetSchema(ctx, "posts")
+all, _ := store.ListSchemas(ctx, "")
+```
+
+In the CLI:
 
 ```bash
-xdb schemas create xdb://com.example/events --json '{"mode":"flexible"}'
+xdb schemas create posts --file schemas/posts.json
+xdb schemas create prefs --mode kv
+xdb schemas get posts
+xdb schemas ls
+xdb schemas rm prefs
 ```
-
-On SQLite, a `flexible` schema uses a key-value table instead of a column table. See [Indexed and unique fields](#indexed-and-unique-fields).
-
-### Dynamic Mode
-
-Dynamic mode type-checks declared fields. For an undeclared field, XDB infers its type and adds it to the schema. When the inferred type is `array`, the element type is taken from the value and persisted as part of the field. Later writes must use the same element type.
-
-## Validation
-
-XDB validates schema declarations and record writes:
-
-1. Schema declaration: when a schema is created or updated, the
-   declaration is checked for well-formedness and compatibility.
-
-2. Record writes: at write time, the store layer validates values
-   against the field definitions.
-
-Every stored definition also carries the `_version` and `_updated`
-[system fields](versioning.md). The store stamps them. They are not part of
-what you declare. Schema import strips them, and a definition that you send
-back on update is stamped again.
-
-### Declaration Checks
-
-`CreateSchema` and `UpdateSchema` reject a malformed or incompatible definition:
-
-```go
-err := def.Validate()                    // well-formedness
-err := schema.ValidateUpdate(old, new)   // compatibility with the existing definition
-```
-
-`def.Validate()` applies these well-formedness rules:
-
-- Mode: the mode must be `strict`, `flexible`, or `dynamic`. An empty or
-  unknown mode produces `ErrInvalidMode`.
-
-- Reserved names: a top-level field name cannot start with `_`. That
-  prefix belongs to the [system fields](versioning.md). A violation produces
-  `ErrInvalidField`. The rule is top-level only. The `Items` of an
-  object-array field are a separate namespace inside a JSON value, so an
-  element field named `_id` is legal.
-
-- Field names: every field name must parse as an attribute path. A
-  violation produces `ErrInvalidField`.
-
-- Path prefixes: a field name cannot be a path prefix of another field.
-  For example, `author` and `author.name` cannot both be fields. A violation
-  produces `ErrInvalidField`.
-
-- Array element type: every `array` field must declare an element type
-  (`elem_type` in JSON). A violation produces `ErrInvalidField`.
-
-- Indexed and unique: `indexed` and `unique` are valid only on scalar
-  fields. A violation produces `ErrInvalidField`.
-
-- Items: `items` is valid only on `ARRAY<JSON>` fields, and its fields
-  are validated with the same rules. A violation produces `ErrInvalidField`.
-
-`schema.ValidateUpdate(old, new)` applies the compatibility rules:
-
-- Immutability: the type of an existing field, including the element
-  type of an array, cannot change. Its `indexed` and `unique` markers cannot
-  change. The mode of the schema cannot change. Violations produce
-  `ErrImmutableField` and `ErrImmutableMode`. You can add new fields and
-  remove existing fields.
-
-- Revision CAS: an update carries the `Revision` it is based on. A stale
-  base is rejected with `core.ErrConflict`. See [Stores](stores.md).
-
-The store wraps the declaration errors in `core.ErrSchemaViolation`.
-`core.ErrConflict` is returned as-is.
-
-### Record Write Checks
-
-```go
-err := schema.ValidateTuples(def, tuples)
-err := schema.CheckRequired(def, tuples)
-```
-
-1. Field existence: `ValidateTuples` handles undeclared fields by mode. `strict` rejects them. `flexible` ignores them. A `dynamic` schema uses `schema.EvolveDynamic` instead, which infers the new fields.
-
-2. Type matching: the type of the value must match the declared type of the field, including the element type for arrays. A mismatch produces `ErrTypeMismatch`. An explicit null carries no type, so it satisfies any declared type. A `dynamic` schema infers no field from a null, and adds the field when a typed value arrives.
-
-3. Required fields: `CheckRequired` makes sure that every field marked `required: true` has a tuple. The store calls it on writes that carry the full attribute set of a record: `create`, `upsert`, and a patch that creates a new record.
-
-### Errors
-
-| Error                     | Meaning                                                                          |
-| ------------------------- | -------------------------------------------------------------------------------- |
-| `ErrInvalidMode`          | The mode is empty or not one of `strict`, `flexible`, `dynamic`                  |
-| `ErrUnknownField`         | The field is not declared in the schema (`strict` mode)                          |
-| `ErrTypeMismatch`         | The value type or the array element type does not match                          |
-| `ErrMissingRequired`      | A `required` field has no tuple on a full-record write                           |
-| `ErrInvalidField`         | The field declaration is malformed. See the well-formedness rules                |
-| `ErrImmutableField`       | The update changes the type, element type, `indexed`, or `unique` of a field     |
-| `ErrImmutableMode`        | The update changes the mode of the schema                                        |
-| `core.ErrConflict`        | The base revision of the update is stale (CAS failure). Returned as-is           |
-| `core.ErrUniqueViolation` | A write duplicates the value of a `unique` field (SQLite column tables only)     |
-| `core.ErrSchemaViolation` | The store-level wrapper around the `schema` errors above                         |
-
-## JSON Representation
-
-Schema definitions are stored and transmitted as JSON. The `strict` mode example above shows the format. A schema is identified by its [URI](uris.md), which combines the namespace and the schema name, for example `xdb://com.example/posts`.
 
 ## Related Concepts
 
-- [Records](records.md): The data that schemas validate
+- [Types](types.md): Field kinds and default value encodings
 
-- [Types](types.md): The type identifiers used in field definitions
+- [Edges](edges.md): `Single`, `Many`, and polymorphic `"*"` edge declarations
 
-- [Namespaces](namespaces.md): How schemas are organized
+- [Migrations](migrations.md): `Store.Plan`, `Store.Apply`, and `xdb schema diff` / `apply`
 
-- [Stores](stores.md): Where schemas are persisted
+- [Ejectability](ejectability.md): Exact DDL produced for strict and KV schemas

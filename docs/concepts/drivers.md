@@ -1,152 +1,146 @@
 ---
 title: Drivers
-description: The pure-storage contract that drivers implement. Tuple reads, mutations with intent, and verbatim schema CRUD.
-package: store, store/xdbmemory, store/xdbfs, store/xdbredis, store/xdbsqlite
+description: The minimal Driver contract, optional capabilities, sqlstore statement cache, and the SQLite and Postgres implementations.
+package: github.com/xdb-dev/xdb, github.com/xdb-dev/xdb/driver/sqlstore, github.com/xdb-dev/xdb/driver/sqlite, github.com/xdb-dev/xdb/driver/postgres, github.com/xdb-dev/xdb/driver/drivertest
 ---
 
 # Drivers
 
-A `Driver` reads [tuples](tuples.md), applies record mutations, and stores schema definitions on a backend. The [store facade](stores.md) assembles records from tuple reads and converts records into mutations on writes. `core.Record` stays in the facade.
+An `xdb.Driver` persists [namespaces](namespaces.md), [schemas](schemas.md), [records](records.md), and 1-hop [edges](edges.md). The core `xdb` module has zero external dependencies. Concrete backends live in separate Go modules under `driver/`, so applications import only the database drivers they use.
 
-The middleware installed by `store.New` handles validation, schema modes, revisions, and record versions. The facade derives namespaces. Drivers implement storage operations and receive data that has passed these checks.
+```mermaid
+flowchart TD
+  accTitle: Driver architecture across SQLite and Postgres
+  accDescr: xdb.Store dispatches to xdb.Driver. The SQLite driver wraps sqlstore.Store with a 256-entry LRU prepared statement cache per namespace DB and a SQLite Dialect. The Postgres driver uses native pgxpool per namespace DB with QueryExecModeCacheStatement and single-round-trip pgx.Batch pipelines.
+  Facade["xdb.Store"] --> Contract["xdb.Driver + Optional Capabilities"]
+  Contract --> SQLite["driver/sqlite (pure-Go go-sqlite3)"]
+  SQLite --> Engine["driver/sqlstore (256-stmt LRU cache per namespace DB)"]
+  Contract --> PG["driver/postgres (native pgxpool + pgx.Batch + statement cache)"]
+```
 
-The middleware writes [record versions](versioning.md) as `_version` and `_updated` tuples in the same mutation as the user data. Drivers store them as ordinary fields.
+## The Driver Contract
 
-`Driver` combines interfaces for tuple and schema reads and writes. A wrapper can depend on an individual interface:
+`Store` validates URIs, schemas, defaults, edge rules, and JSON filters before calling `Driver`:
 
 ```go
-type TupleReader interface {
-    GetTuples(ctx context.Context, uris ...*core.URI) ([]*core.Tuple, error)
-    ScanTuples(ctx context.Context, scope *core.URI) iter.Seq2[*core.Tuple, error]
-}
-
-type TupleWriter interface {
-    Apply(ctx context.Context, m store.Mutation) error   // one mutation, intent as data
-}
-
-// Definitions are stored verbatim.
-type SchemaReader interface {
-    GetSchema(ctx context.Context, uri *core.URI) (*schema.Def, error)
-    ScanSchemas(ctx context.Context, scope *core.URI) iter.Seq2[*schema.Def, error]
-}
-
-type SchemaWriter interface {
-    CreateSchema(ctx context.Context, def *schema.Def) error   // atomic exists-fail
-    PutSchema(ctx context.Context, def *schema.Def) error      // unconditional upsert
-    DeleteSchema(ctx context.Context, uri *core.URI) error
-    DropRecords(ctx context.Context, uri *core.URI) error      // record-space cleanup
-}
-
 type Driver interface {
-    TupleReader
-    TupleWriter
-    SchemaReader
-    SchemaWriter
+	Close() error
+
+	// Namespaces & schema metadata.
+	ListNamespaces(ctx context.Context) ([]string, error)
+	DefineSchema(ctx context.Context, def SchemaDef) error
+	GetSchema(ctx context.Context, uri URI) (SchemaDef, error)
+	ListSchemas(ctx context.Context, ns string) ([]SchemaDef, error)
+	DeleteSchema(ctx context.Context, uri URI) error
+
+	// Record & attribute operations (strict and KV schemas).
+	GetRecord(ctx context.Context, uri URI, opts GetOptions) (Record, error)
+	GetField(ctx context.Context, uri URI) (Value, error)
+	ListRecords(ctx context.Context, uri URI, opts ListOptions) (Page[Record], error)
+	PutRecord(ctx context.Context, rec Record, opts WriteOptions) (Record, error)
+	PatchRecord(ctx context.Context, rec Record, opts WriteOptions) (Record, error)
+	DeleteRecord(ctx context.Context, uri URI, opts WriteOptions) error
+	DeleteField(ctx context.Context, uri URI, opts WriteOptions) error
+
+	// 1-hop edge operations.
+	Link(ctx context.Context, src URI, edge string, dst URI, props []AttrValue) error
+	Unlink(ctx context.Context, src URI, edge string, dst URI) error
+	Neighbors(ctx context.Context, src URI, edge string, opts ListOptions) (Page[Link], error)
+	Backlinks(ctx context.Context, dst URI, ownerSchema URI, edge string, opts ListOptions) (Page[Link], error)
 }
 ```
 
-Direct driver calls, including calls in driver tests, bypass store validation and versioning.
+## Optional Capability Interfaces
 
-## Naming
+Backends implement up to six optional interfaces detected by `Store`:
 
-Verbs that retrieve a value are `Get*`, writes are `Put*`/`Create*`/`Delete*`, and iteration is `Scan*`. This KV-shaped vocabulary is deliberate, chosen for symmetry across `Driver` and `Store`. Go convention would drop the `Get` prefix; XDB keeps it.
+| Interface | Methods | Behavior When Absent |
+| --------- | ------- | -------------------- |
+| `xdb.TxDriver` | `Tx(ctx, ns, func(tx Driver) error) error` | `Store.Tx` returns `xdb.ErrUnsupported` |
+| `xdb.WalkDriver` | `Walk(ctx, src, edge, opts) ([]WalkNode, error)` | `Store.Walk` runs a cycle-safe BFS over `Driver.Neighbors` |
+| `xdb.MigrationDriver` | `PlanSchemas(ctx, ns, desired)`, `ApplyPlan(ctx, plan, opts)` | `Store.Plan` runs `DiffSchemas`; `Store.Apply` calls `DefineSchema` / `DeleteSchema` |
+| `xdb.WatchDriver` | `Watch(ctx, scope, opts) iter.Seq2[Event, error]` | `Store.Watch` yields `xdb.ErrUnsupported` |
+| `xdb.BatchGetDriver` | `GetRecords(ctx, uris, opts) (map[URI]Record, error)` | `Store.GetMany` loops over `Driver.GetRecord` |
+| `xdb.BatchWriteDriver` | `PutRecords(ctx, recs)`, `DeleteRecords(ctx, uris)` | `Store.PutMany` / `DeleteMany` loop over `PutRecord` / `DeleteRecord` |
 
-The prefix means the method retrieves a value, so a method returning only a yes/no is named for what it asks. That is why the namespace check is `NamespaceExists` rather than `GetNamespace`.
+Both `driver/sqlite` and `driver/postgres` implement `Driver` and all six optional capabilities, and validate an in-memory schema/layout cache against `_xdb_schemas` so cross-process DDL is observed immediately.
 
-## Reading Tuples
+## Shared SQL Engine (`driver/sqlstore`)
 
-- `GetTuples` is a batch point read by attribute-level URIs. Absent attributes are omitted, and the result keeps request order. A batch read does not fail on absence. The facade maps absence to `ErrNotFound` for singular reads.
+`github.com/xdb-dev/xdb/driver/sqlstore` implements `Driver`, `TxDriver`, `WalkDriver`, `MigrationDriver`, and `WatchDriver` over `database/sql` and a compact `sqlstore.Dialect` interface. Adding another relational backend such as DuckDB, libSQL, or MySQL only requires implementing `Dialect` (namespace DB lifecycle, placeholders, value encoding, string and `IN` expressions, DDL generation, recursive walk SQL, and watch) and calling `sqlstore.New(dialect)`.
 
-- `ScanTuples` yields every tuple under a scope: a namespace, a schema, or a record path. A record read is a scan of one path. The tuples of one record are yielded contiguously, so the facade assembles records in a single pass, without a buffer across records.
+### Prepared Statement Cache
 
-## Mutation Behavior
+`sqlstore.Store` maintains a dedicated prepared statement cache (`stmtCache`) for each namespace `*sql.DB`:
 
-Each mutation specifies how to handle an existing or absent record:
+- Bounded LRU per namespace DB: caches up to 256 prepared DML statements (`SELECT`, `INSERT`, `UPDATE`, `DELETE`, `WITH`) per `*sql.DB` (`maxCachedStmts = 256`), evicting least-recently-used entries with reference counting so in-flight callers finish safely before a dropped `*sql.Stmt` closes.
+- Transaction-safe binding and post-commit warming: outside a transaction (`stmtDB`), a cache miss prepares the `*sql.Stmt` immediately on `*sql.DB`. Inside a transaction (`stmtTx`), hits bind the cached statement to `*sql.Tx` via `tx.StmtContext`, while misses execute directly on `*sql.Tx` without calling `db.PrepareContext` (which would open a second connection, deadlock single-connection stores, and miss uncommitted tables). Up to 32 misses (`maxTxMisses = 32`) are recorded and warmed on `*sql.DB` after the transaction commits.
+- Invalidation on DDL: DDL statements bypass the cache. Whenever a schema change runs inside a transaction, the rest of that transaction bypasses the cache (`markDDL`), and committing a migration invalidates every cached statement for that namespace database (`cache.invalidate()`).
+
+## SQLite Driver (`driver/sqlite`)
+
+`github.com/xdb-dev/xdb/driver/sqlite` pairs `sqlstore.Store` with the pure-Go `github.com/ncruces/go-sqlite3` engine, requiring zero CGO:
 
 ```go
-type Mutation struct {
-    Path   *core.URI     // record path (ns + schema + id)
-    Tuples []*core.Tuple // puts, for OpPatch/OpCreate/OpPut
-    Attrs  []string      // removals, for OpDelete (empty = whole record)
-    Op     Op
-}
+// Directory mode: one <ns>.db file per namespace (main.db for default).
+drv, _ := sqlite.Open("./data",
+	sqlite.BusyTimeout(5*time.Second),
+	sqlite.JournalMode("WAL"),
+	sqlite.EventTTL(24*time.Hour),
+)
+
+// Single-database mode: default namespace only.
+memDrv, _ := sqlite.Open(":memory:")
+fileDrv, _ := sqlite.Open("./app.db")
 ```
 
-| Op | Path absent | Path exists | Note |
-|----|-------------|-------------|------|
-| `OpPatch` | creates record | adds or overwrites the named attributes | everything else at the path is untouched (HTTP PATCH) |
-| `OpCreate` | writes full set | `ErrAlreadyExists` | must be atomic. This is the one op where check-then-write loses data (HTTP POST) |
-| `OpPut` | writes full set | replaces full set | attributes not in the set are removed. Upsert (HTTP PUT) |
-| `OpDelete` | no-op | removes the named attributes, or the whole record | idempotent (HTTP DELETE) |
+Every SQLite connection enables `PRAGMA foreign_keys = ON`, configures `busy_timeout` (default `5s`), sets `journal_mode = WAL` with `synchronous = NORMAL` for file databases, and starts transactions with `_txlock=immediate` so concurrent writers wait on `busy_timeout` instead of failing mid-transaction on lock upgrades.
 
-`Apply` executes one mutation atomically and returns bare sentinel errors (`core.ErrAlreadyExists` for a create on an existing path). Batch sequencing and error attribution live in the facade. The facade feeds mutations one at a time, stops at the first failure, and wraps it in a `*store.MutationError{Index, Path, Err}`. Mutations before the failure remain applied, and the failing mutation has no partial effect. Whole-batch atomicity is also the job of the facade, which orchestrates it on a `TxDriver`.
+## Postgres Driver (`driver/postgres`)
 
-A record is its tuple set. A write of an empty set stores nothing, and the removal of the last tuple of a record removes the record. An existence check always asks one question: does the path hold any tuples?
-
-Some drivers rebuild the full tuple set of a record to apply a mutation, for example the file-per-record `xdbfs` and the row-per-record `xdbsqlite`. These drivers can reuse `store.MergeTuples` to fold an `OpPatch` onto the current tuples, and `store.RemoveAttrs` to remove attributes for an `OpDelete`.
-
-## Schema Definitions, Verbatim
-
-Drivers store definitions verbatim after middleware validates them, checks the revision, and stamps the new revision. `CreateSchema` fails if the definition exists; `PutSchema` replaces or creates it. `DropRecords` removes the schema's records and keeps its definition. `Store.GetSchema` applies store policy over `Driver.GetSchema`.
-
-## Optional Capabilities
-
-The facade detects `TxDriver` and `QueryDriver` once, on the raw driver, at `store.New` time. It looks for `store.Closer` and `store.HealthChecker` on the raw driver when `Close` or `Health` is called. Middleware wrappers never hide a capability:
+`github.com/xdb-dev/xdb/driver/postgres` shares the physical table layout, JSON codec, and filter semantics of `sqlstore`, while running natively on `github.com/jackc/pgx/v5` rather than `database/sql`:
 
 ```go
-// Native transactions. fn receives a tx-scoped Driver; error = rollback.
-type TxDriver interface {
-    Tx(ctx context.Context, fn func(tx store.Driver) error) error
-}
+// Server mode: one Postgres database per namespace (<prefix><ns>), created on first use.
+drv, _ := postgres.Open("postgres://user@localhost:5432",
+	postgres.DefaultNamespace("main"),
+	postgres.DatabasePrefix("acme_"),
+	postgres.EventTTL(7*24*time.Hour),
+	postgres.WatchPollInterval(2*time.Second),
+)
 
-// Native filter pushdown: one page item per matching record (its full
-// tuple set). Return store.ErrUnsupportedQuery to make the facade
-// synthesize the list from a scan instead.
-type QueryDriver interface {
-    QueryTuples(ctx context.Context, q *store.Query) (*store.Page[[]*core.Tuple], error)
-}
+// Single-database mode: default namespace only.
+singleDrv, _ := postgres.Open("postgres://user@localhost:5432/myapp")
 ```
 
-A driver can also implement `store.Closer` to release resources, and `store.HealthChecker` to report connectivity.
+Key execution details of the Postgres driver:
 
-## Backend Storage Layouts
+- Native `pgxpool` per namespace: manages one `*pgxpool.Pool` per namespace database, initialized once under a transactional advisory lock (`pg_advisory_xact_lock`).
+- Connection-level statement caching (`QueryExecModeCacheStatement`): configures every pool connection with `pgx.QueryExecModeCacheStatement` and a 512-statement cache (`statementCacheCapacity = 512`) unless overridden in the DSN. When a schema migration commits, the executing connection deallocates its statements (`DeallocateAll`) and the namespace pool resets (`pool.Reset()`) so no connection retains stale column plans.
+- Single-round-trip `pgx.Batch` pipelining: each write transaction sends one `pgx.Batch` containing the mutation and `_xdb_events` insert (linked with a data-modifying CTE `WITH w AS (...), e AS (INSERT INTO _xdb_events ...)` so unmatched conditional writes emit no event), optional `EventTTL` pruning, and `SELECT pg_notify('xdb_changes', '')`. `ListRecords` batches the page query and `COUNT(*)` into one round trip, and `Expand` / `IncludeRecords` batch target record hydration. Schema migrations execute through a low-level `pgconn.Batch` of unnamed statements so later statements can reference tables created earlier in the same batch without polluting the prepared statement cache.
+- Microsecond timestamp alignment: truncates `Time` values to microseconds (`TIMESTAMPTZ` precision) on write so round-trip reads match written records in both typed columns and JSONB fields.
 
-Each driver chooses a storage layout while following the same mutation contract.
+## Conformance and Benchmark Suite (`driver/drivertest`)
 
-| | `xdbmemory` | `xdbfs` | `xdbredis` | `xdbsqlite` |
-|---|---|---|---|---|
-| Record storage | `map[path]map[attr]*Tuple` | one JSON file per record | one hash per record | column table (strict/dynamic) or KV table (flexible/schema-free) per schema |
-| `OpCreate` atomicity | map check under lock | `O_CREATE\|O_EXCL` | Lua EXISTS-gated write | exists check under write mutex + SQL tx |
-| Def storage | map | `_schema.json` | JSON at `…:_schema` key | `_schemas` table (JSON), plus DDL for column tables |
-| `TxDriver` | yes (snapshot + rollback) | no | no | yes (`sql.Tx`) |
-| `QueryDriver` | no | no | no | yes (CEL -> SQL via `filter/sqlgen`) |
-
-Notes:
-
-- sqlite routes a mutation to one of two engines: a column-table engine (strict/dynamic) or a KV engine (flexible/schema-free). The stored definition selects the engine at a single point (`engineFor`). The op semantics run once, above the engines.  KV rows store values in their native SQLite storage class, so filter comparisons stay numeric. `PutSchema` diffs the field sets and issues `ALTER TABLE` for added and removed columns. Type changes never reach the driver: `schema.ValidateUpdate` rejects them in middleware, as it rejects mode changes.
-
-- indexed/unique fields materialize only in the column engine of sqlite. `ensure` and `evolve` issue `CREATE [UNIQUE] INDEX` per flagged field, and remove the index before the column on removal. A unique violation surfaces as `core.ErrUniqueViolation`. Other drivers store the markers verbatim and build no index.  The store adds no portable enforcement above them: `indexed` and `unique` are backend capabilities, so a backend without an index accepts a duplicate.
-
-- Redis does not implement `TxDriver`. The facade uses its sequential fallback there.
-
-## The Conformance Suite
-
-`storetest.NewDriverSuite` pins the contract. It covers the four-op table with per-mutation semantics and bare sentinel errors. It also covers absence semantics, scan contiguity, `OpCreate` under a 16-goroutine race, and verbatim definition CRUD:
+Every backend verifies compliance against `github.com/xdb-dev/xdb/driver/drivertest`, which exercises schemas, records, KV schemas, edges, filters, transactions, migrations, watch cursors, `Collection[T]`, and 16-way optimistic concurrency races through the public `xdb.Store` API:
 
 ```go
-func TestDriverSuite(t *testing.T) {
-    storetest.NewDriverSuite(func() store.Driver {
-        return mybackend.NewDriver(...)
-    }).Run(t)
+func TestConformance(t *testing.T) {
+	drivertest.Run(t, func(t *testing.T) xdb.Driver {
+		drv, _ := sqlite.Open(t.TempDir())
+		return drv
+	})
 }
 ```
 
-A new driver registers the driver suite and the query suite (`storetest.NewQuerySuite`, which skips without pushdown) against its raw driver. It registers the store suites (record, schema, namespace, tuple, types, version) against `store.New(NewDriver(...))`. A driver with native transactions also registers the batch suite. The mode and cascade suites test facade policy, so they run once, on the memory driver. These suites check the shared contract and the capabilities each driver supports.
+Use `drivertest.RunWithOptions(t, factory, drivertest.SuiteOptions{SingleNamespace: true, TimePrecision: time.Microsecond})` for single-namespace or microsecond-precision backends, and `drivertest.RunBenchmarks(b, factory)` for throughput benchmarks.
 
 ## Related Concepts
 
-- [Stores](stores.md): The facade and middleware above drivers
+- [Stores](stores.md): Request validation and capability fallbacks above `Driver`
 
-- [Tuples](tuples.md): The data drivers read and write
+- [Ejectability](ejectability.md): Exact table, column, index, and foreign-key layout
 
-- [Schemas](schemas.md): Definitions that drivers store verbatim
+- [Migrations](migrations.md): `MigrationDriver` and dialect DDL generation
+
+- [Watch](watch.md): SQLite `PRAGMA data_version` and Postgres `LISTEN/NOTIFY` + snapshot cursors

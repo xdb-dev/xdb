@@ -1,71 +1,83 @@
 ---
 title: Namespaces
-description: Logical grouping of schemas by domain, application, or tenant.
-package: core
+description: Database-per-namespace isolation on SQLite and Postgres.
+package: github.com/xdb-dev/xdb
 ---
 
 # Namespaces
 
-A namespace (NS) groups [schemas](schemas.md), usually by domain, application, or tenant.
+A namespace isolates a set of [schemas](schemas.md) for an application, domain, or tenant. Each namespace maps to its own physical SQLite file or Postgres database, giving every namespace unprefixed table names and independent transactions.
 
-From the [CLI](../../cmd/xdb/cli/CONTEXT.md), `xdb namespaces list` lists the namespaces, and `xdb namespaces get xdb://ns` shows one namespace with its schemas. Namespaces are implicit. XDB creates a namespace on the first schema write in it. As a result, namespaces support only the `list` and `get` actions. Run `xdb describe --actions` for the live list.
+## Physical Isolation
 
-## Structure
+When a [URI](uris.md) omits the namespace (`posts/p-1` or `xdb:///posts/p-1`), XDB routes the request to the default namespace `""`. Named namespaces (`xdb://billing/invoices/inv-1`) route to dedicated databases created on first use.
 
-A namespace is its name: a plain string, and the shortest level of a [URI](uris.md).
-
+```mermaid
+flowchart LR
+  accTitle: Namespace routing to isolated databases
+  accDescr: Default-namespace URIs route to main.db or the main Postgres database, while billing URIs route to billing.db or the billing Postgres database.
+  U1["xdb:///posts/p-1"] --> Store["xdb.Store"]
+  U2["xdb://billing/invoices/inv-1"] --> Store
+  Store --> DB1["Default DB (main.db / main)"]
+  Store --> DB2["Namespace DB (billing.db / billing)"]
 ```
-┌──────────────────────────────┐
-│  Namespace: com.example      │
-├──────────────────────────────┤
-│  Schema: posts               │
-│  Schema: users               │
-│  Schema: comments            │
-└──────────────────────────────┘
-```
+
+| Driver Mode | Configuration | Namespace Mapping |
+| ----------- | ------------- | ----------------- |
+| SQLite directory | `sqlite.Open("./data")` | `<dir>/<ns>.db` per namespace (`main.db` for `""` and `"main"`) |
+| SQLite single DB | `sqlite.Open("app.db")` or `sqlite.Open(":memory:")` | Default namespace `""` only; named namespaces return `xdb.ErrUnsupported` |
+| Postgres server | `postgres.Open("postgres://user@host:5432")` | One database `<prefix><ns>` per namespace (`main` by default for `""`) |
+| Postgres single DB | `postgres.Open("postgres://user@host:5432/myapp")` | Default namespace `""` only; other namespaces return `xdb.ErrUnsupported` |
+
+On Postgres server mode, `postgres.DefaultNamespace("app_main")` changes the database name used for `""`, and `postgres.DatabasePrefix("tenant_")` prefixes every created database so multiple services or test runs can share one Postgres server.
+
+## Consequences of One Database per Namespace
+
+Database-per-namespace isolation shapes four parts of the API:
+
+1. Clean table names: every namespace database owns unprefixed relational tables (`posts`, `posts_edges`, `prefs`), keeping each database [ejectable](ejectability.md).
+2. Single-namespace transactions: `store.Tx(ctx, ns, fn)` runs on one namespace database. Accessing a URI from another namespace inside `fn` returns `xdb.ErrCrossNamespaceTx`.
+3. Single-namespace migrations and watch cursors: `store.Plan(ctx, ns, schemas...)` diffs one namespace catalog (`_xdb_schemas`), and `store.Watch` reads one namespace event log (`_xdb_events`).
+4. Cross-namespace edges: `Single` edges and typed `Many` edges stay within one namespace where foreign keys and cascade cleanups hold. Cross-namespace relationships use polymorphic `Many` edges (`target: "*"`), which act as weak references across databases.
 
 ## Naming Rules
 
-A namespace name must match `[a-zA-Z0-9._-]`. It cannot contain `/`. Unlike a
-record ID, a namespace is a single URI component.
+A namespace name in a URI must match `[a-zA-Z0-9._-]` and cannot be `.` or `..`. In Go calls that accept a `ns string` argument (`ListSchemas`, `Plan`, `Tx`), pass `""` for the default namespace or a valid namespace name such as `"billing"`.
 
-| Valid         | Invalid           |
-| ------------- | ----------------- |
-| `com.example` | `` (empty)        |
-| `acme-inc`    | `my namespace`    |
-| `tenant_123`  | `ns@special`      |
-| `io.myapp`    | `org/team`        |
+## Listing Namespaces
 
-Conventions:
-
-- Reverse domain: `com.example`, `io.myapp`. Good for public or multi-tenant systems.
-
-- Simple names: `myapp`, `analytics`. Good for a single application.
-
-## Creating Namespaces
-
-XDB creates a namespace when you create the first schema in it:
-
-```bash
-# Creates the "com.example" namespace and the "posts" schema
-xdb schemas create xdb://com.example/posts --file posts.json
-```
-
-In Go code, a namespace is the `NS` component of a [URI](uris.md):
+Namespaces require no separate creation call. Defining a schema in a namespace initializes its database, `_xdb_schemas` catalog, and `_xdb_events` table automatically.
 
 ```go
-uri := core.MustNewURI("com.example")  // xdb://com.example
-ns := uri.NS()                         // "com.example"
+// Define a schema in the "billing" namespace.
+_ = store.Define(ctx, xdb.Schema("billing/invoices",
+	xdb.Field("total", xdb.Int, xdb.Required),
+))
+
+// List all initialized namespaces in sorted order ("" represents default).
+namespaces, _ := store.ListNamespaces(ctx)
+
+// List schemas in "billing".
+schemas, _ := store.ListSchemas(ctx, "billing")
 ```
 
-## URI Representation
+In the CLI:
 
-A namespace URI has the `xdb://` scheme and only the namespace component, for example `xdb://com.example`. This is the shortest valid XDB [URI](uris.md). All other resources extend the namespace URI.
+```bash
+xdb namespaces ls
+xdb ls
+xdb ls xdb://billing
+xdb schemas ls --ns billing
+```
 
 ## Related Concepts
 
-- [Schemas](schemas.md): Grouped in namespaces
+- [URIs](uris.md): Default and named namespace syntax
 
-- [URIs](uris.md): How namespaces are addressed
+- [Stores](stores.md): `Store.Tx` namespace scoping
 
-- [Stores](stores.md): Where namespace data is persisted
+- [Edges](edges.md): Same-namespace typed edges versus cross-namespace polymorphic edges
+
+- [Drivers](drivers.md): SQLite directory mode and Postgres server mode
+
+- [Ejectability](ejectability.md): Per-namespace SQLite files and Postgres databases
