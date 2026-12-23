@@ -24,7 +24,7 @@ const access: FlowProps["from"] = [
       [["xdb put", "accent"], [" · ", "muted"], ["xdb link", "accent"]],
       [["xdb batch", "val"], [" · ", "muted"], ["xdb watch", "ns"]],
     ],
-    sub: "no daemon, JSON or tables",
+    sub: "direct access, JSON or tables",
   },
 ];
 
@@ -244,7 +244,7 @@ _, _ = st.Get(ctx, <span class="st">"posts/p-1"</span>, xdb.Expand{"{"}<span cla
       <h2>Write your first record.</h2>
     </div>
     <div class="steps list">
-      <div class="step"><i>1</i><div><b>Install</b><p>Install the single Go binary. It opens <code>~/.xdb/data</code> directly with SQLite, with no daemon. Pass <code>--store</code> to pick another folder or a Postgres DSN.</p></div>
+      <div class="step"><i>1</i><div><b>Install</b><p>Install the single Go binary. It opens <code>~/.xdb/data</code> directly with SQLite. Pass <code>--store</code> to pick another folder or a Postgres DSN.</p></div>
 <div class="copyable"><pre>go install github.com/xdb-dev/xdb/cmd/xdb@latest</pre><button type="button" class="copy" data-copy aria-label="Copy the install step" hidden>Copy</button></div></div>
       <div class="step"><i>2</i><div><b>Define a schema</b><p>Declare typed fields, defaults, and edges in one JSON schema.</p></div>
 <div class="copyable"><pre>xdb schemas create --uri posts \
@@ -270,7 +270,7 @@ xdb ls --uri posts --filter '{"{"}"views":{"{"}"gte":20{"}"}{"}"}'</pre><button 
       <a class="card" href="docs/guides/schemas-and-migrations/"><h3>Schemas and migrations</h3><p>Declare strict or KV schemas, diff JSON files against a live store, and apply safe SQL migrations.</p></a>
       <a class="card" href="docs/guides/records-and-kv/"><h3>Records and KV</h3><p>Write typed records, patch dotted key-value attributes, filter with JSON queries, and check versions.</p></a>
       <a class="card" href="docs/guides/edges-and-graph/"><h3>Edges and graph</h3><p>Model single foreign keys, many-to-many links with properties, backlinks, and cycle-safe multi-hop walks.</p></a>
-      <a class="card" href="docs/guides/watch-and-events/"><h3>Watch and events</h3><p>Stream committed changes from a namespace, schema, or record with stateless cursors and no daemon.</p></a>
+      <a class="card" href="docs/guides/watch-and-events/"><h3>Watch and events</h3><p>Stream committed changes from a namespace, schema, or record with stateless cursors.</p></a>
       <a class="card" href="docs/guides/sqlite-postgres-and-ejecting/"><h3>SQLite, Postgres, and ejecting</h3><p>Inspect the generated SQL tables, switch between per-namespace SQLite files and Postgres, or query SQL directly.</p></a>
       <a class="card" href="docs/guides/embed-in-go/"><h3>Embed XDB in Go</h3><p>Open a store in your Go service, bind structs with Collection[T], run transactions, or write a custom Driver.</p></a>
       <a class="card" href="docs/guides/xdb-js/"><h3>TypeScript &amp; browser (xdb.js)</h3><p>Run optimistic Zod collections on IndexedDB with field-level live queries, React 19 hooks, and xdb serve sync.</p></a>

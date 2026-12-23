@@ -86,7 +86,7 @@ const related = await posts.walk("p-1", "mentions", { maxDepth: 4 });
 
 ## 3. Fluent live queries and React 19 hooks
 
-`db.live` and React's `useLiveQuery` execute fluent joins directly against `RecordCache` (with no datalog tuple index) and track **field-level footprints**. Updating `post.views` will not re-run or re-render a live query that only selected `post.title`:
+`db.live` and React's `useLiveQuery` execute fluent joins directly against `RecordCache` and track **field-level footprints**. Updating `post.views` will not re-run or re-render a live query that only selected `post.title`:
 
 ```tsx
 import { XDBProvider, useLiveQuery, useRecord } from "@xdb-dev/xdb/react";

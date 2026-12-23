@@ -12,7 +12,7 @@ XDB models typed records, key-value (KV) attributes, and directed graph edges wi
 xdb://[namespace/]schema[/id][#attr]
 ```
 
-The `xdb` CLI and the Go SDK open SQLite and Postgres stores directly with no background daemon. Both backends isolate each namespace in its own database and compile schemas to plain, ejectable SQL tables.
+The `xdb` CLI and the Go SDK open SQLite and Postgres stores directly. Both backends isolate each namespace in its own database and compile schemas to plain, ejectable SQL tables.
 
 ## Get started
 

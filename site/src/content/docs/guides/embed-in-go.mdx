@@ -43,7 +43,7 @@ Pass `xdb.DryRun` to validate a plan without modifying storage, or `xdb.AllowDes
 
 ## 2. Read, write, and filter immutable records
 
-`URI`, `Value`, `Record`, `SchemaDef`, `Filter`, `Link`, `Event`, and `Plan` are immutable value types with no mutexes. Each `Value` occupies 32 bytes and allocates zero heap memory for scalars (`Int`, `Float`, `Bool`, `Time`). Operations take concrete Go option types (`xdb.IfVersion`, `xdb.Expand`, `xdb.OrderBy`, `xdb.Limit`) rather than option closures:
+`URI`, `Value`, `Record`, `SchemaDef`, `Filter`, `Link`, `Event`, and `Plan` are immutable value types. Each `Value` occupies 32 bytes and stores scalars (`Int`, `Float`, `Bool`, `Time`) inline. Operations take concrete Go option types (`xdb.IfVersion`, `xdb.Expand`, `xdb.OrderBy`, `xdb.Limit`):
 
 ```go
 rec, _ := xdb.NewRecord("posts/p-1",

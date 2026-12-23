@@ -16,7 +16,7 @@ import CodeTabs from "../../../components/docs/CodeTabs.astro";
 
 <VerbBadge verb="WATCH" signature="xdb watch [--uri <scope>] [--since <cursor>]" />
 
-`Store.Watch` (`xdb watch`) streams immutable `xdb.Event` items for a single namespace, schema, or record directly from the store with no daemon and no server-side consumer registration. In the CLI, `xdb watch` always emits one NDJSON line per event until interrupted (`SIGINT` or `SIGTERM`). In Go, `Watch` returns an `iter.Seq2[xdb.Event, error]` iterator that exits cleanly when `ctx` is canceled or the store closes. Without `Since`, watching starts at the tail of the log; with `Since`, watching replays all retained events strictly after `cursor` before tailing live writes.
+`Store.Watch` (`xdb watch`) streams immutable `xdb.Event` items for a single namespace, schema, or record directly from the store using stateless cursors. In the CLI, `xdb watch` always emits one NDJSON line per event until interrupted (`SIGINT` or `SIGTERM`). In Go, `Watch` returns an `iter.Seq2[xdb.Event, error]` iterator that exits cleanly when `ctx` is canceled or the store closes. Without `Since`, watching starts at the tail of the log; with `Since`, watching replays all retained events strictly after `cursor` before tailing live writes.
 
 <ParamList title="Parameters">
   <Param name="scope / --uri" type="string" defaultVal='""'>Empty `""` (default namespace), namespace URI (`xdb://billing`), schema URI (`posts` or `xdb://billing/invoices`), or record URI (`posts/p-1`). Attribute URIs (`#attr`) fail with `ErrInvalidURI`.</Param>

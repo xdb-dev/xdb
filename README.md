@@ -1,6 +1,6 @@
 # XDB
 
-XDB stores typed records, key-value (KV) attributes, and graph edges under one schema and one URI grammar (`xdb://[ns/]schema[/id][#attr]`). Use the same verbs in Go and in the `xdb` CLI with no background daemon. SQLite and Postgres drivers write plain SQL tables with one database per namespace, and `xdb.Driver` plugs in any other backend.
+XDB stores typed records, key-value (KV) attributes, and graph edges under one schema and one URI grammar (`xdb://[ns/]schema[/id][#attr]`). Use the same verbs in Go and in the `xdb` CLI directly against SQLite or Postgres. Both drivers write plain SQL tables with one database per namespace, and `xdb.Driver` plugs in any other backend.
 
 Read the guides at [xdb.dev](https://xdb.dev) and the concept reference in [docs/concepts/README.md](docs/concepts/README.md).
 

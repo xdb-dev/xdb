@@ -31,7 +31,7 @@ Go examples omit error checks for brevity; see the [Errors reference](../referen
 
 ## 1. Stream live mutations
 
-Subscribe to a namespace, a single schema, or one record with `xdb watch` or `Store.Watch`. Watch runs directly against the database with no daemon, broker, or server-side consumer registration. Cancel `ctx` in Go (or send `SIGINT` in the shell) to close the stream cleanly.
+Subscribe to a namespace, a single schema, or one record with `xdb watch` or `Store.Watch`. Watch runs directly against the database using stateless cursors. Cancel `ctx` in Go (or send `SIGINT` in the shell) to close the stream cleanly.
 
 <CodeTabs title="Stream changes for a namespace, schema, or record">
 <div slot="cli">

@@ -14,7 +14,7 @@ You need Go 1.26 or later. Go examples omit error checks for brevity; see the [E
 
 ## 1. Install and open a store
 
-The `xdb` CLI and the Go SDK open the database directly with no background daemon. By default, the CLI stores SQLite namespace files in `~/.xdb/data` (`main.db` for the default namespace). Pass `--store ./data`, `--store ./app.db`, or `--store postgres://user@localhost:5432`, or set `XDB_STORE`, to target another location.
+The `xdb` CLI and the Go SDK open SQLite and Postgres directly. By default, the CLI stores SQLite namespace files in `~/.xdb/data` (`main.db` for the default namespace). Pass `--store ./data`, `--store ./app.db`, or `--store postgres://user@localhost:5432`, or set `XDB_STORE`, to target another location.
 
 <CodeTabs title="Install XDB and open a SQLite store">
 <div slot="cli">
