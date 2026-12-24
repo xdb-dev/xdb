@@ -22,15 +22,23 @@ func filterSortPage[T any](items []T, recOf func(T) xdb.Record, opts xdb.ListOpt
 		return xdb.Page[T]{}, err
 	}
 
+	sorted, err := filterSort(items, recOf, opts.Filter, terms)
+	if err != nil {
+		return xdb.Page[T]{}, err
+	}
+	return paginate(sorted, opts), nil
+}
+
+func filterSort[T any](items []T, recOf func(T) xdb.Record, filter *xdb.Filter, terms []orderTerm) ([]T, error) {
 	kept := items
-	if opts.Filter != nil {
-		if err := opts.Filter.Err(); err != nil {
-			return xdb.Page[T]{}, invalidFilter("%v", err)
+	if filter != nil {
+		if err := filter.Err(); err != nil {
+			return nil, invalidFilter("%v", err)
 		}
 
 		kept = nil
 		for _, item := range items {
-			if opts.Filter.Match(recOf(item)) {
+			if filter.Match(recOf(item)) {
 				kept = append(kept, item)
 			}
 		}
@@ -40,7 +48,7 @@ func filterSortPage[T any](items []T, recOf func(T) xdb.Record, opts xdb.ListOpt
 	slices.SortStableFunc(sorted, func(a, b T) int {
 		return compareRecords(recOf(a), recOf(b), terms)
 	})
-	return paginate(sorted, opts), nil
+	return sorted, nil
 }
 
 func compareRecords(a, b xdb.Record, terms []orderTerm) int {

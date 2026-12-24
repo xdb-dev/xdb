@@ -187,7 +187,8 @@ Output defaults to a table on a terminal and JSON on a pipe. Pass `-o json`, `-o
 | `xdb schemas rm`     | Delete a schema and its data                                        |
 | `xdb namespaces ls`  | List namespaces in the store                                        |
 | `xdb get`            | Read one or more records (`--expand edge`) or a single attribute (`uri#attr`) |
-| `xdb ls`             | List namespaces, schemas, or records (`--filter`, `--order`, `--expand`, `--limit`) |
+| `xdb ls`             | List namespaces, schemas, or records (`--filter`, `--order`, `--expand`, `--limit`, `--after`) |
+| `xdb scan`           | Stream every matching record as NDJSON (`--filter`, `--order`, `--limit`, `--after`) |
 | `xdb put`            | Create or replace a record (`--if-version N`)                       |
 | `xdb patch`          | Update present attributes; `null` unsets an attribute               |
 | `xdb rm`             | Delete a record or single attribute (`uri#attr`)                    |
@@ -195,7 +196,7 @@ Output defaults to a table on a terminal and JSON on a pipe. Pass `-o json`, `-o
 | `xdb unlink`         | Remove a directed edge                                              |
 | `xdb links`          | List outbound links or inbound backlinks (`--in`, `--include-records`) |
 | `xdb walk`           | Traverse an edge across multiple hops (`--depth N`)                 |
-| `xdb watch`          | Stream NDJSON change events from a stateless cursor (`--since`)     |
+| `xdb watch`          | Stream NDJSON change events from a stateless cursor (`--since`, `--filter`) |
 | `xdb batch`          | Execute NDJSON `put`, `patch`, `delete`, `link`, `unlink` atomically |
 | `xdb describe`       | Inspect commands, types, filters, errors, batch ops, or a live schema |
 

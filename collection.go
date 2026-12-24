@@ -250,7 +250,7 @@ func (c *TypedCollection[T]) List(ctx context.Context, opts ...ListOption) (Page
 		items = append(items, item)
 	}
 
-	return NewPage(items, page.Total(), page.NextOffset()), nil
+	return NewPageWithCursor(items, page.Total(), page.NextOffset(), page.NextCursor()), nil
 }
 
 // Delete removes the record at id.

@@ -884,12 +884,12 @@ func (s *Driver) rowList(ctx context.Context, q querier, l *layout, ns string, o
 	}
 
 	b := newBuilder(s.d)
-	where, err := whereClause(b, opts.Filter, resolve, "")
+	where, err := pageClause(b, l, opts)
 	if err != nil {
 		return xdb.Page[xdb.Record]{}, err
 	}
 	query := "SELECT " + strings.Join(l.selectList(""), ", ") + " FROM " + l.table + where +
-		" ORDER BY " + order + limitOffset(b, opts)
+		" ORDER BY " + order + limitOffset(b, sqlstore.Lookahead(opts))
 
 	cb := newBuilder(s.d)
 	countWhere, err := whereClause(cb, opts.Filter, resolve, "")
@@ -913,18 +913,50 @@ func (s *Driver) rowList(ctx context.Context, q querier, l *layout, ns string, o
 		}
 		return rows.Err()
 	})
-	total := queueCount(batch, "SELECT COUNT(*) FROM "+l.table+countWhere, cb.args)
+	total := new(int64)
+	if !opts.SkipTotal {
+		total = queueCount(batch, "SELECT COUNT(*) FROM "+l.table+countWhere, cb.args)
+	}
 
 	if err := s.sendBatch(ctx, q, batch); err != nil {
 		return xdb.Page[xdb.Record]{}, err
 	}
+
+	// The cursor needs the stored values, so it comes before the expansion.
+	recs, next, cursor := sqlstore.CutPage(recs, opts)
 	if len(opts.Expand) > 0 {
 		recs, err = s.expandMany(ctx, q, l, recs, opts.Expand)
 		if err != nil {
 			return xdb.Page[xdb.Record]{}, err
 		}
 	}
-	return xdb.NewPage(recs, int(*total), nextOffset(opts.Offset, len(recs), int(*total))), nil
+	return xdb.NewPageWithCursor(recs, int(*total), next, cursor), nil
+}
+
+// pageClause returns the WHERE clause of a page: opts.Filter and, with
+// opts.After, the rows after the cursor.
+func pageClause(b *builder, l *layout, opts xdb.ListOptions) (string, error) {
+	resolve := l.resolver("")
+	if opts.After == "" {
+		return whereClause(b, opts.Filter, resolve, "")
+	}
+
+	c, err := sqlstore.ParseCursor(opts.After, opts.OrderBy)
+	if err != nil {
+		return "", err
+	}
+	k := sqlstore.Keyset{
+		Cursor:   c,
+		Resolve:  resolve,
+		Nullable: l.nullable,
+		NullsLow: false,
+		Bind:     b.bindValue,
+	}
+	after, err := k.SQL()
+	if err != nil {
+		return "", err
+	}
+	return whereClause(b, opts.Filter, resolve, after)
 }
 
 // queueCount queues a COUNT(*) query on b and returns where its result

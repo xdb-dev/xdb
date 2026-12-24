@@ -8,6 +8,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/xdb-dev/xdb"
+	"github.com/xdb-dev/xdb/driver/sqlstore"
 )
 
 // A KV table holds one row per attribute: (id, attr, value, _version,
@@ -292,17 +293,34 @@ func queueKVRows(b *pgx.Batch, query, id string, attrs []xdb.AttrValue, next int
 	return nil
 }
 
-// kvList reads every row of the KV table, groups the rows by id, and filters,
-// sorts, and paginates the records in memory.
+// kvList filters, sorts, and paginates the records of a KV table in memory. It
+// reads the whole table, except for a scan in ID order, which reads windows.
 func (s *Driver) kvList(ctx context.Context, q querier, l *layout, ns string, opts xdb.ListOptions) (xdb.Page[xdb.Record], error) {
 	if opts.Filter != nil && opts.Filter.Err() != nil {
 		return xdb.Page[xdb.Record]{}, invalidFilter("%v", opts.Filter.Err())
 	}
 
-	query := "SELECT id, attr, value, _version, _updated FROM " + l.table + " ORDER BY id ASC, attr ASC"
-	rows, err := q.Query(ctx, query)
+	if sqlstore.UseWindows(opts) {
+		return sqlstore.ScanWindows(opts, func(after string, n int) ([]xdb.Record, error) {
+			where := " WHERE id IN (SELECT DISTINCT id FROM " + l.table +
+				" WHERE id > $1 ORDER BY id ASC LIMIT $2)"
+			return s.kvRecords(ctx, q, l, ns, where, after, n)
+		})
+	}
+
+	recs, err := s.kvRecords(ctx, q, l, ns, "")
 	if err != nil {
-		return xdb.Page[xdb.Record]{}, s.classify(err)
+		return xdb.Page[xdb.Record]{}, err
+	}
+	return sqlstore.SortedPage(recs, opts)
+}
+
+// kvRecords reads the rows that where selects and groups them by id.
+func (s *Driver) kvRecords(ctx context.Context, q querier, l *layout, ns, where string, args ...any) ([]xdb.Record, error) {
+	query := "SELECT id, attr, value, _version, _updated FROM " + l.table + where + " ORDER BY id ASC, attr ASC"
+	rows, err := q.Query(ctx, query, args...)
+	if err != nil {
+		return nil, s.classify(err)
 	}
 	defer rows.Close()
 
@@ -327,22 +345,21 @@ func (s *Driver) kvList(ctx context.Context, q querier, l *layout, ns string, op
 	for rows.Next() {
 		row, err := scanKVRow(rows, true)
 		if err != nil {
-			return xdb.Page[xdb.Record]{}, s.classify(err)
+			return nil, s.classify(err)
 		}
 		if row.id != groupID {
 			if err := flush(); err != nil {
-				return xdb.Page[xdb.Record]{}, err
+				return nil, err
 			}
 			groupID = row.id
 		}
 		group = append(group, row)
 	}
 	if err := rows.Err(); err != nil {
-		return xdb.Page[xdb.Record]{}, s.classify(err)
+		return nil, s.classify(err)
 	}
 	if err := flush(); err != nil {
-		return xdb.Page[xdb.Record]{}, err
+		return nil, err
 	}
-
-	return filterSortPage(recs, func(r xdb.Record) xdb.Record { return r }, opts)
+	return recs, nil
 }

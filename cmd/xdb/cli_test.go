@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -580,6 +581,88 @@ func TestList(t *testing.T) {
 	}
 }
 
+func TestListAfter(t *testing.T) {
+	drv := setup(t)
+	for _, id := range []string{"a", "b", "c"} {
+		ok(t, drv, "", "put", "posts/"+id, "--json", `{"title":"T"}`)
+	}
+
+	first := decode(t, ok(t, drv, "", "ls", "posts", "--limit", "2"))
+	require.Equal(t, "b", first["next_cursor"])
+
+	last := decode(t, ok(t, drv, "", "ls", "posts", "--limit", "2", "--after", "b"))
+	assert.Len(t, last["items"], 1)
+	assert.NotContains(t, last, "next_cursor")
+
+	both := cliErr(t, run(t, drv, "", "ls", "posts", "--after", "b", "--offset", "1"))
+	assert.Equal(t, "INVALID_ARGUMENT", both["code"])
+
+	noSchema := run(t, drv, "", "ls", "--after", "b")
+	assert.Equal(t, 2, noSchema.code)
+	assert.Contains(t, noSchema.stderr, "need a schema URI")
+}
+
+func TestScan(t *testing.T) {
+	const n = 300
+
+	drv := setup(t)
+	var batch strings.Builder
+	for i := range n {
+		fmt.Fprintf(&batch, `{"op":"put","uri":"posts/p-%03d","data":{"title":"T <b>","views":%d}}`+"\n", i, i)
+	}
+	ok(t, drv, batch.String(), "batch", "-")
+
+	lines := func(out string) []string {
+		return strings.Split(strings.TrimSpace(out), "\n")
+	}
+
+	t.Run("ndjson by default", func(t *testing.T) {
+		got := lines(ok(t, drv, "", "scan", "posts"))
+		require.Len(t, got, n)
+		assert.Equal(t, "xdb:///posts/p-299", decode(t, got[n-1])["_uri"])
+	})
+
+	t.Run("filter, after, and limit", func(t *testing.T) {
+		got := lines(ok(t, drv, "", "scan", "--uri", "posts",
+			"--filter", `{"views":{"gte":5}}`, "--after", "p-010", "--limit", "2", "-o", "ndjson"))
+		require.Len(t, got, 2)
+		assert.Equal(t, "xdb:///posts/p-011", decode(t, got[0])["_uri"])
+	})
+
+	t.Run("json", func(t *testing.T) {
+		out := ok(t, drv, "", "scan", "posts", "-o", "json")
+		assert.Len(t, items(t, out), n)
+
+		// A short scan prints the same items as ls.
+		scan := ok(t, drv, "", "scan", "posts", "--limit", "2", "-o", "json")
+		list := ok(t, drv, "", "ls", "posts", "--limit", "2", "-o", "json")
+		assert.Equal(t, items(t, list), items(t, scan))
+		assert.True(t, strings.HasPrefix(list, strings.TrimSuffix(scan, "\n}\n")), "layout differs from ls:\n%s", scan)
+	})
+
+	t.Run("empty", func(t *testing.T) {
+		assert.Empty(t, ok(t, drv, "", "scan", "users"))
+		assert.JSONEq(t, `{"items":[]}`, ok(t, drv, "", "scan", "users", "-o", "json"))
+	})
+
+	t.Run("table", func(t *testing.T) {
+		got := lines(ok(t, drv, "", "scan", "posts", "-o", "table"))
+		assert.Contains(t, got[0], "ID")
+		assert.Contains(t, got[len(got)-1], "p-299")
+	})
+
+	t.Run("errors", func(t *testing.T) {
+		missing := run(t, drv, "", "scan")
+		assert.Equal(t, 2, missing.code)
+
+		for _, format := range []string{"json", "ndjson", "table"} {
+			bad := run(t, drv, "", "scan", "posts", "--filter", `{`, "-o", format)
+			assert.Equal(t, "INVALID_ARGUMENT", cliErr(t, bad)["code"])
+			assert.Empty(t, bad.stdout)
+		}
+	})
+}
+
 func TestListDispatch(t *testing.T) {
 	drv := setup(t)
 	ok(t, drv, "", "schemas", "create", "xdb://billing/invoices", "--mode", "kv")
@@ -831,6 +914,15 @@ func TestWatch(t *testing.T) {
 	require.Len(t, lines, 1)
 	assert.Equal(t, "patch", decode(t, lines[0])["op"])
 
+	ok(t, drv, "", "put", "posts/p-2", "--json", `{"title":"B"}`)
+	filtered := ok(t, drv, "", "watch", "posts", "--filter", `{"id":"p-2"}`)
+	lines = strings.Split(strings.TrimSpace(filtered), "\n")
+	require.Len(t, lines, 1)
+	assert.Equal(t, "xdb:///posts/p-2", decode(t, lines[0])["uri"])
+
+	unknown := cliErr(t, run(t, drv, "", "watch", "posts", "--filter", `{"nope":1}`))
+	assert.Equal(t, "INVALID_ARGUMENT", unknown["code"])
+
 	bad := cliErr(t, run(t, drv, "", "watch", "posts/p-1#title"))
 	assert.Equal(t, "INVALID_ARGUMENT", bad["code"])
 }
@@ -851,7 +943,22 @@ func TestDescribe(t *testing.T) {
 		{
 			name: "commands",
 			args: []string{"describe", "commands"},
-			want: []string{"schema diff", "schemas create", "links", "batch"},
+			want: []string{"schema diff", "schemas create", "links", "batch", "scan"},
+		},
+		{
+			name: "scan",
+			args: []string{"describe", "scan"},
+			want: []string{"--after", "--filter", "--limit", "--order"},
+		},
+		{
+			name: "watch",
+			args: []string{"describe", "watch"},
+			want: []string{"--filter", "--since"},
+		},
+		{
+			name: "filter commands",
+			args: []string{"describe"},
+			want: []string{"--filter in ls, scan, links, and watch"},
 		},
 		{
 			name: "one command",

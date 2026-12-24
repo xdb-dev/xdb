@@ -225,6 +225,7 @@ func invalidFilter(format string, args ...any) error {
 
 // compileOrder compiles order fields ("-" prefix for descending) into an
 // ORDER BY list. It appends "id ASC" as the tiebreaker unless id is ordered.
+// NULL sorts above every value, the Postgres default that plain indexes use.
 // Errors match [xdb.ErrInvalidArgument].
 func compileOrder(order []string, resolve fieldResolver) (string, error) {
 	idExpr, _, _ := resolve("id")

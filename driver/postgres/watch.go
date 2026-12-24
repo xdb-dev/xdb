@@ -78,7 +78,9 @@ func parseCursor(s string) (cursor, error) {
 // Watch streams the events of scope from the _xdb_events table of its
 // namespace database. It holds one dedicated connection that runs LISTEN
 // xdb_changes and polls every [WatchPollInterval] as a fallback. With
-// opts.Since it first replays the events after that cursor. Watch ends
+// opts.Since it first replays the events after that cursor. It skips the
+// events that do not match opts.Filter, by the rules of
+// [sqlstore.MatchEvent]. Watch ends
 // without an error when ctx ends.
 func (d *dialect) Watch(ctx context.Context, scope xdb.URI, opts xdb.WatchOptions) iter.Seq2[xdb.Event, error] {
 	return func(yield func(xdb.Event, error) bool) {
@@ -115,9 +117,10 @@ func (d *dialect) watch(
 	}()
 
 	w := &watcher{
-		conn:  conn,
-		scope: scope,
-		yield: yield,
+		conn:   conn,
+		scope:  scope,
+		filter: opts.Filter,
+		yield:  yield,
 	}
 
 	lo, err := w.snapshot(ctx)
@@ -199,9 +202,10 @@ func (d *dialect) listen(ctx context.Context, ns string) (*pgx.Conn, error) {
 
 // watcher reads batches of events for one Watch call.
 type watcher struct {
-	conn  *pgx.Conn
-	scope xdb.URI
-	yield func(xdb.Event, error) bool
+	conn   *pgx.Conn
+	scope  xdb.URI
+	filter *xdb.Filter
+	yield  func(xdb.Event, error) bool
 }
 
 func (w *watcher) snapshot(ctx context.Context) (string, error) {
@@ -225,7 +229,7 @@ func (w *watcher) resume(ctx context.Context, c cursor, now string) (bool, error
 	return w.emit(ctx, c.hi, now, 0)
 }
 
-// emit yields the events of scope whose transactions are visible in hi and
+// emit yields the matching events of scope whose transactions are visible in hi and
 // not in lo, with seq above after, in seq order. It reports false when the
 // consumer stopped.
 func (w *watcher) emit(ctx context.Context, lo, hi string, after int64) (bool, error) {
@@ -283,14 +287,21 @@ func (w *watcher) read(ctx context.Context, lo, hi string, after int64) ([]xdb.E
 			hi:  hi,
 			seq: seq,
 		}
-		events = append(events, xdb.NewEvent(
+		ev := xdb.NewEvent(
 			pos.String(),
 			xdb.EventOp(op),
 			u,
 			ver,
 			json.RawMessage(data),
 			ts.UTC(),
-		))
+		)
+		matched, err := sqlstore.MatchEvent(w.filter, ev)
+		if err != nil {
+			return nil, fmt.Errorf("postgres: watch: %w", err)
+		}
+		if matched {
+			events = append(events, ev)
+		}
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("postgres: watch: %w", err)

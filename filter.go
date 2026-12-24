@@ -35,7 +35,8 @@ const (
 )
 
 // Filter is an immutable, storage-neutral JSON query AST. It directly
-// implements [ListOption], so filters can be passed straight to [Store.List].
+// implements [ListOption] and [WatchOption], so filters can be passed straight
+// to [Store.List], [Store.Scan], and [Store.Watch].
 //
 // All values are stored as immutable [Value]s so callers cannot mutate a
 // [Filter] through aliased slices or maps. Any unsupported value passed to a
@@ -52,14 +53,16 @@ type Filter struct {
 	err   error
 }
 
-func (f Filter) applyList(l *ListOptions) {
-	if l.Filter == nil {
-		cp := f
-		l.Filter = &cp
-		return
+func (f Filter) applyList(l *ListOptions)   { l.Filter = andFilter(l.Filter, f) }
+func (f Filter) applyWatch(w *WatchOptions) { w.Filter = andFilter(w.Filter, f) }
+
+// andFilter returns f, or cur AND f when cur is set.
+func andFilter(cur *Filter, f Filter) *Filter {
+	if cur == nil {
+		return &f
 	}
-	combined := And(*l.Filter, f)
-	l.Filter = &combined
+	combined := And(*cur, f)
+	return &combined
 }
 
 func (f Filter) Field() string { return f.field }
@@ -770,13 +773,17 @@ func rawTime(v Value) time.Time {
 
 // --- Constructors ---
 
-// FilterJSON is a [ListOption] carrying a raw JSON query object.
-// [Store.List] parses and AND-combines all FilterJSON and [Filter] options into
+// FilterJSON is a [ListOption] and [WatchOption] carrying a raw JSON query
+// object. [Store.List] parses and AND-combines all FilterJSON and [Filter] options into
 // a single [Filter] before invoking [Driver.ListRecords].
 type FilterJSON json.RawMessage
 
 func (raw FilterJSON) applyList(l *ListOptions) {
 	l.rawFilters = append(l.rawFilters, json.RawMessage(slices.Clone(raw)))
+}
+
+func (raw FilterJSON) applyWatch(w *WatchOptions) {
+	w.rawFilters = append(w.rawFilters, json.RawMessage(slices.Clone(raw)))
 }
 
 func scalarFilter(field string, op FilterOp, raw any) Filter {
@@ -872,4 +879,6 @@ var (
 	_ json.Marshaler = Filter{}
 	_ ListOption     = Filter{}
 	_ ListOption     = FilterJSON(nil)
+	_ WatchOption    = Filter{}
+	_ WatchOption    = FilterJSON(nil)
 )

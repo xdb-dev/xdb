@@ -72,6 +72,7 @@ func RunWithOptions(t *testing.T, newDriver Factory, opts SuiteOptions) {
 		{"KVSchemas", h.testKVSchemas},
 		{"Edges", h.testEdges},
 		{"Filters", h.testFilters},
+		{"Cursors", h.testCursors},
 		{"Tx", h.testTx},
 		{"Migrations", h.testMigrations},
 		{"Watch", h.testWatch},

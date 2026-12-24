@@ -319,17 +319,39 @@ func (s *Store) kvDelete(ctx context.Context, q execer, l *layout, uri xdb.URI, 
 	return nil
 }
 
-// kvList reads every row of the KV table, groups the rows by id, and filters,
-// sorts, and paginates the records in memory.
+// kvList filters, sorts, and paginates the records of a KV table in memory. It
+// reads the whole table, except for a scan in ID order, which reads windows.
 func (s *Store) kvList(ctx context.Context, q execer, l *layout, ns string, opts xdb.ListOptions) (xdb.Page[xdb.Record], error) {
 	if opts.Filter != nil && opts.Filter.Err() != nil {
 		return xdb.Page[xdb.Record]{}, invalidFilter("%v", opts.Filter.Err())
 	}
+	if len(opts.Expand) > 0 {
+		return xdb.Page[xdb.Record]{}, invalidArgument(l.def.URI().String(), "cannot expand %q: kv schema has no single edges", opts.Expand[0])
+	}
 
-	query := "SELECT id, attr, value, _version, _updated FROM " + l.table + " ORDER BY id ASC, attr ASC"
-	rows, err := q.QueryContext(ctx, query)
+	if UseWindows(opts) {
+		return ScanWindows(opts, func(after string, n int) ([]xdb.Record, error) {
+			b := newBuilder(s.dialect)
+			where := " WHERE id IN (SELECT DISTINCT id FROM " + l.table +
+				" WHERE id > " + b.bind(after) +
+				" ORDER BY id ASC LIMIT " + b.bind(int64(n)) + ")"
+			return s.kvRecords(ctx, q, l, ns, where, b.args)
+		})
+	}
+
+	recs, err := s.kvRecords(ctx, q, l, ns, "", nil)
 	if err != nil {
-		return xdb.Page[xdb.Record]{}, s.classify(err)
+		return xdb.Page[xdb.Record]{}, err
+	}
+	return SortedPage(recs, opts)
+}
+
+// kvRecords reads the rows that where selects and groups them by id.
+func (s *Store) kvRecords(ctx context.Context, q execer, l *layout, ns, where string, args []any) ([]xdb.Record, error) {
+	query := "SELECT id, attr, value, _version, _updated FROM " + l.table + where + " ORDER BY id ASC, attr ASC"
+	rows, err := q.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, s.classify(err)
 	}
 	defer func() { _ = rows.Close() }()
 
@@ -354,27 +376,23 @@ func (s *Store) kvList(ctx context.Context, q execer, l *layout, ns string, opts
 	for rows.Next() {
 		row, err := s.scanKVRow(rows, true)
 		if err != nil {
-			return xdb.Page[xdb.Record]{}, err
+			return nil, err
 		}
 		if row.id != groupID {
 			if err := flush(); err != nil {
-				return xdb.Page[xdb.Record]{}, err
+				return nil, err
 			}
 			groupID = row.id
 		}
 		group = append(group, row)
 	}
 	if err := rows.Err(); err != nil {
-		return xdb.Page[xdb.Record]{}, s.classify(err)
+		return nil, s.classify(err)
 	}
 	if err := flush(); err != nil {
-		return xdb.Page[xdb.Record]{}, err
+		return nil, err
 	}
-
-	if len(opts.Expand) > 0 {
-		return xdb.Page[xdb.Record]{}, invalidArgument(l.def.URI().String(), "cannot expand %q: kv schema has no single edges", opts.Expand[0])
-	}
-	return filterSortPage(recs, func(r xdb.Record) xdb.Record { return r }, opts)
+	return recs, nil
 }
 
 func (s *Store) kvRecord(ns, schema, id string, group []kvRow) (xdb.Record, error) {

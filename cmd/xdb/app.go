@@ -73,6 +73,7 @@ func commands() []command {
 		cmdNamespacesList,
 		cmdGet,
 		cmdList,
+		cmdScan,
 		cmdPut,
 		cmdPatch,
 		cmdRemove,

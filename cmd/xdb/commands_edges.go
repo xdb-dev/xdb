@@ -255,6 +255,7 @@ var cmdWatch = command{
 	setup: func(fs *flag.FlagSet) runFunc {
 		uriFlag := fs.String("uri", "", "namespace, schema, or record URI to watch (empty = default namespace)")
 		since := fs.String("since", "", "resume after the cursor of an earlier event")
+		filter := fs.String("filter", "", `stream only events whose attributes match a JSON query filter, e.g. '{"status":"published"}'`)
 
 		return func(ctx context.Context, a *app, args []string) error {
 			scope, err := resolveURI(*uriFlag, args, false, "xdb watch [--uri <uri>] [flags]")
@@ -270,6 +271,9 @@ var cmdWatch = command{
 			var opts []xdb.WatchOption
 			if *since != "" {
 				opts = append(opts, xdb.Since(*since))
+			}
+			if *filter != "" {
+				opts = append(opts, xdb.FilterJSON(*filter))
 			}
 
 			for ev, err := range store.Watch(ctx, scope, opts...) {

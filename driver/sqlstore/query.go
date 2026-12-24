@@ -34,6 +34,15 @@ func (b *builder) binds(vals ...any) string {
 	return strings.Join(marks, ", ")
 }
 
+// bindValue binds v in the encoding of the dialect.
+func (b *builder) bindValue(v xdb.Value) (string, error) {
+	arg, err := b.d.EncodeValue(v)
+	if err != nil {
+		return "", err
+	}
+	return b.bind(arg), nil
+}
+
 // in returns the membership test of col against vals from [Dialect.InExpr].
 func (b *builder) in(col string, vals []any) string {
 	expr, args := b.d.InExpr(col, len(b.args)+1, vals)
@@ -252,6 +261,8 @@ func invalidFilter(format string, args ...any) error {
 
 // compileOrder compiles order fields ("-" prefix for descending) into an
 // ORDER BY list. It appends "id ASC" as the tiebreaker unless id is ordered.
+// NULL sorts below every value, as in SQLite and [SortedPage]. The list says so,
+// because [Keyset] depends on it and the default differs between databases.
 // Errors match [xdb.ErrInvalidArgument].
 func compileOrder(order []string, resolve fieldResolver) (string, error) {
 	idExpr, _, _ := resolve("id")
@@ -266,9 +277,15 @@ func compileOrder(order []string, resolve fieldResolver) (string, error) {
 			return "", invalidArgument("", "cannot order by %q", raw)
 		}
 
+		isSystem := field == "id" || strings.HasPrefix(field, "_")
 		dir := " ASC"
+		nulls := " NULLS FIRST"
 		if desc {
 			dir = " DESC"
+			nulls = " NULLS LAST"
+		}
+		if !isSystem {
+			dir += nulls
 		}
 		parts = append(parts, expr+dir)
 		hasID = hasID || field == "id"

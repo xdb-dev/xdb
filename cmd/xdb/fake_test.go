@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/xdb-dev/xdb"
+	"github.com/xdb-dev/xdb/driver/sqlstore"
 )
 
 // fakeDriver is a small in-memory [xdb.Driver] with [xdb.TxDriver] and
@@ -141,7 +142,19 @@ func (f *fakeDriver) ListRecords(_ context.Context, u xdb.URI, opts xdb.ListOpti
 			matched = append(matched, rec)
 		}
 	}
-	return pageOf(matched, opts), nil
+
+	rest := matched
+	for opts.After != "" && len(rest) > 0 && rest[0].URI().ID() <= opts.After {
+		rest = rest[1:]
+	}
+	page := pageOf(rest, opts)
+	if page.NextOffset() == 0 {
+		return xdb.NewPage(slices.Collect(page.All()), len(matched), 0), nil
+	}
+
+	recs := slices.Collect(page.All())
+	last := recs[len(recs)-1].URI().ID()
+	return xdb.NewPageWithCursor(recs, len(matched), page.NextOffset(), last), nil
 }
 
 func pageOf[T any](items []T, opts xdb.ListOptions) xdb.Page[T] {
@@ -396,6 +409,9 @@ func (f *fakeDriver) Watch(_ context.Context, _ xdb.URI, opts xdb.WatchOptions) 
 		}
 
 		for _, ev := range events[min(after, len(events)):] {
+			if ok, err := sqlstore.MatchEvent(opts.Filter, ev); err != nil || !ok {
+				continue
+			}
 			if !yield(ev, nil) {
 				return
 			}

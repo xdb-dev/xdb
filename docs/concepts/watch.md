@@ -61,6 +61,31 @@ for ev, _ := range store.Watch(ctx, "posts", xdb.Since(lastCursor)) {
 }
 ```
 
+## Filtering Events
+
+Pass an `xdb.Filter` or `xdb.FilterJSON` to receive only the matching events:
+
+```go
+for ev, err := range store.Watch(ctx, "posts", xdb.Eq("status", "published")) {
+	if err != nil {
+		return err
+	}
+	fmt.Println(ev.URI())
+}
+```
+
+The [filter](filters.md) reads the event, not the stored record:
+
+| Event | What the filter sees |
+| ----- | -------------------- |
+| `put` | All attributes of the record |
+| `patch` | Only the attributes that the patch changed. An attribute outside the patch counts as missing |
+| `delete`, `link`, `unlink` | No attributes |
+
+Every event also has the system fields `id`, `_version`, and `_updated`. So `{"status":"published"}` skips a patch that changes only `title`, and it skips all deletes. Watch without a filter when you must see each change of a record.
+
+Under a schema or record scope, `Watch` checks the filter fields against the schema and yields `xdb.ErrInvalidFilter` for an undeclared field.
+
 ## Backend Implementations and Cursors
 
 | Mechanism | SQLite (`driver/sqlite`) | Postgres (`driver/postgres`) |
@@ -91,6 +116,7 @@ pgDrv, _ := postgres.Open(dsn,
 ```bash
 xdb watch posts
 xdb watch xdb://billing --since 104
+xdb watch posts --filter '{"status":"published"}'
 ```
 
 Example NDJSON line:

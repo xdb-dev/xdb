@@ -81,14 +81,16 @@ func (t *table) write(w io.Writer) error {
 
 // page carries the paging fields of a list result.
 type page struct {
-	total int
-	next  int
+	total  int
+	next   int
+	cursor string
 }
 
 func pageMeta[T any](p xdb.Page[T]) *page {
 	return &page{
-		total: p.Total(),
-		next:  p.NextOffset(),
+		total:  p.Total(),
+		next:   p.NextOffset(),
+		cursor: p.NextCursor(),
 	}
 }
 
@@ -136,6 +138,9 @@ func (a *app) emitList(items []any, meta *page, render func() *table) error {
 	out := object{{"items", items}}
 	if meta != nil {
 		out = append(out, field{"total", meta.total}, field{"next_offset", meta.next})
+		if meta.cursor != "" {
+			out = append(out, field{"next_cursor", meta.cursor})
+		}
 	}
 	return writeJSON(a.stdout, out, true)
 }

@@ -230,7 +230,7 @@ Every record exposes three system fields for filtering and `OrderBy` (`--order`)
 | Go API | Signature | Behavior |
 | --- | --- | --- |
 | `xdb.ParseFilter` | `(data []byte) (Filter, error)` | Parses a JSON filter object into an immutable `Filter`. Errors wrap `ErrInvalidFilter`. |
-| `xdb.FilterJSON` | `json.RawMessage` (`ListOption`) | Passes raw JSON query bytes directly to `List`, `Neighbors`, or `Backlinks`. |
+| `xdb.FilterJSON` | `json.RawMessage` (`ListOption`, `WatchOption`) | Passes raw JSON query bytes directly to `List`, `Scan`, `Neighbors`, `Backlinks`, or `Watch`. |
 | `f.Match` | `(rec Record) bool` | Evaluates `f` against `rec` in memory using SQL three-valued NULL rules. |
 | `f.MarshalJSON` | `() ([]byte, error)` | Encodes `f` in canonical JSON form (`{}` for the zero filter). |
 

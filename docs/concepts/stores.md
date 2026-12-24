@@ -37,12 +37,12 @@ pgDrv, _ := postgres.Open("postgres://user@localhost:5432")
 
 ## Store vs Session
 
-`*xdb.Store` and `*xdb.Tx` both implement `xdb.Session`, the 15-method interface for reading and writing [records](records.md), fields, and [edges](edges.md):
+`*xdb.Store` and `*xdb.Tx` both implement `xdb.Session`, the 16-method interface for reading and writing [records](records.md), fields, and [edges](edges.md):
 
 | Category | Methods on `Session` (`*Store` and `*Tx`) | Methods on `*Store` Only |
 | -------- | ----------------------------------------- | ------------------------ |
 | Namespaces & Schemas | | `ListNamespaces`, `Define`, `GetSchema`, `ListSchemas`, `DeleteSchema`, `Plan`, `Apply` |
-| Records & Fields | `Get`, `GetMany`, `GetField`, `List`, `Put`, `PutMany`, `Patch`, `Delete`, `DeleteMany`, `DeleteField` | |
+| Records & Fields | `Get`, `GetMany`, `GetField`, `List`, `Scan`, `Put`, `PutMany`, `Patch`, `Delete`, `DeleteMany`, `DeleteField` | |
 | Edges & Graph | `Link`, `Unlink`, `Neighbors`, `Backlinks`, `Walk` | |
 | Transactions & Lifecycle | | `Tx`, `Watch`, `Close` |
 
@@ -56,11 +56,11 @@ Operation options are concrete value types that callers and drivers can inspect 
 | ------- | ---------------------------------- | --------------------- |
 | `Get`, `GetMany` | `GetOption` / `GetOptions` | `xdb.Expand{"author"}` |
 | `Put`, `Patch`, `Delete`, `DeleteField` | `WriteOption` / `WriteOptions` | `xdb.IfVersion(3)` |
-| `List`, `Neighbors`, `Backlinks` | `ListOption` / `ListOptions` | `xdb.Filter` (`xdb.Eq(...)`), `xdb.FilterJSON(raw)`, `xdb.OrderBy{"-_updated"}`, `xdb.Limit(20)`, `xdb.Offset(40)`, `xdb.IncludeRecords`, `xdb.Expand{"author"}` (`List` only) |
+| `List`, `Scan`, `Neighbors`, `Backlinks` | `ListOption` / `ListOptions` | `xdb.Filter` (`xdb.Eq(...)`), `xdb.FilterJSON(raw)`, `xdb.OrderBy{"-_updated"}`, `xdb.Limit(20)`, `xdb.Offset(40)`, `xdb.IncludeRecords`, `xdb.After(cursor)` and `xdb.Expand{"author"}` (`List` and `Scan` only) |
 | `Link` | `LinkOption` / `LinkOptions` | `xdb.Props{xdb.Attr("role", "owner")}` |
 | `Walk` | `WalkOption` / `WalkOptions` | `xdb.MaxDepth(5)` |
 | `Apply` | `ApplyOption` / `ApplyOptions` | `xdb.AllowDestructive`, `xdb.DryRun` |
-| `Watch` | `WatchOption` / `WatchOptions` | `xdb.Since(cursor)` |
+| `Watch` | `WatchOption` / `WatchOptions` | `xdb.Since(cursor)`, `xdb.Filter`, `xdb.FilterJSON(raw)` |
 
 ## Validation Performed by Store
 
@@ -78,28 +78,56 @@ Before an operation reaches the driver, `Store` enforces shared rules across eve
 `List`, `Neighbors`, and `Backlinks` return an immutable `xdb.Page[T]`:
 
 ```go
-offset := 0
+cursor := ""
 for {
 	page, _ := store.List(ctx, "posts",
 		xdb.Eq("status", "published"),
 		xdb.OrderBy{"-_updated", "title"},
 		xdb.Limit(50),
-		xdb.Offset(offset),
+		xdb.After(cursor),
 	)
 	for rec := range page.All() {
 		fmt.Println(rec.URI(), rec.Version())
 	}
-	if page.NextOffset() == 0 {
+	if !page.HasMore() {
 		break
 	}
-	offset = page.NextOffset()
+	cursor = page.NextCursor()
 }
 ```
 
 - `page.Len()` returns the item count on the current page.
 - `page.Total()` returns the total count of matching items across all pages.
-- `page.NextOffset()` returns the next offset, or `0` on the final page.
-- `xdb.OrderBy` sorts ascending by default and descending when prefixed with `"-"` (`"-views"`). Missing or null values sort first ascending, and `id ASC` breaks ties deterministically.
+- `page.HasMore()` reports whether another page follows.
+- `page.NextCursor()` returns an opaque, URL-safe cursor for `xdb.After`, or `""` on the final page.
+- `page.NextOffset()` returns the next offset for `xdb.Offset`, or `0` on the final page and on pages read with `xdb.After`.
+- `xdb.OrderBy` sorts ascending by default and descending when prefixed with `"-"` (`"-views"`). `id ASC` breaks ties deterministically. Missing or null values sort first ascending, except in a strict schema on Postgres, where they sort last ascending.
+
+### Cursors and Offsets
+
+A cursor holds the sort values and the ID of the last record on a page. The next page starts right after that position, so writes between two pages do not shift it, and the database does not read the skipped records. An offset counts records, so it shifts when an earlier record is added or removed.
+
+- Pass the same `OrderBy` and filters with the cursor. A malformed cursor, a cursor of another `OrderBy`, and `After` together with `Offset` return `xdb.ErrInvalidArgument`.
+- For a fast deep page, order by `id`, or by a field that is `Indexed` and `Required`. When a nullable column sorts its nulls last, the database cannot seek its index.
+- `List` counts all matching records for `Total` on every page. `Scan` does not.
+- `Neighbors` and `Backlinks` page by offset only.
+
+### Scanning Every Record
+
+`Scan` streams all matching records and fetches them in pages of 256 as the loop advances:
+
+```go
+for rec, err := range store.Scan(ctx, "posts", xdb.Eq("status", "published")) {
+	if err != nil {
+		return err
+	}
+	fmt.Println(rec.URI())
+}
+```
+
+`xdb.Limit` caps the total number of records. The iterator yields an error when a page fails or `ctx` ends, so a loop without an error saw every record. A scan is not a snapshot: it can see writes that commit while it runs.
+
+A scan of a KV schema in the default order reads one window of records at a time. With `xdb.OrderBy`, each page reads the whole KV table, because KV attributes sort in memory.
 
 ## Single-Namespace Transactions
 

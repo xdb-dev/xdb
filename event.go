@@ -81,8 +81,13 @@ func (e Event) MarshalJSON() ([]byte, error) {
 }
 
 // WatchOptions holds resolved options for [Store.Watch].
+//
+// Drivers receive only the resolved Filter, and yield only the events that
+// match it. See [Store.Watch] for how a filter reads an event.
 type WatchOptions struct {
-	Since string
+	Since      string
+	Filter     *Filter
+	rawFilters []json.RawMessage
 }
 
 // WatchOption configures [Store.Watch].

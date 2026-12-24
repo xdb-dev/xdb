@@ -22,10 +22,14 @@ type fakeDriver struct {
 	now      time.Time
 	pageSize int // caps Neighbors pages when ListOptions.Limit <= 0
 
+	noCursors bool  // ListRecords pages by offset only
+	listErr   error // returned by ListRecords after the first page
+
 	calls        []string
 	closed       bool
 	lastGet      GetOptions
 	lastList     ListOptions
+	lists        []ListOptions
 	lastWrite    WriteOptions
 	lastProps    []AttrValue
 	lastBackDst  URI
@@ -149,6 +153,7 @@ func (d *fakeDriver) GetField(_ context.Context, uri URI) (Value, error) {
 func (d *fakeDriver) ListRecords(_ context.Context, uri URI, opts ListOptions) (Page[Record], error) {
 	d.callf("ListRecords:%s", uri)
 	d.lastList = opts
+	d.lists = append(d.lists, opts)
 
 	matched := make([]Record, 0, len(d.records))
 	for _, u := range d.sortedRecordURIs() {
@@ -161,7 +166,30 @@ func (d *fakeDriver) ListRecords(_ context.Context, uri URI, opts ListOptions) (
 		}
 		matched = append(matched, rec)
 	}
-	return fakePage(matched, opts.Offset, opts.Limit), nil
+	if d.listErr != nil && opts.After != "" {
+		return Page[Record]{}, d.listErr
+	}
+	if d.noCursors {
+		return fakePage(matched, opts.Offset, opts.Limit), nil
+	}
+	return fakeCursorPage(matched, opts), nil
+}
+
+// fakeCursorPage pages items in URI order. Its cursor is the URI of the last
+// record of a page.
+func fakeCursorPage(items []Record, opts ListOptions) Page[Record] {
+	rest := items
+	for opts.After != "" && len(rest) > 0 && rest[0].URI().String() <= opts.After {
+		rest = rest[1:]
+	}
+
+	page := fakePage(rest, opts.Offset, opts.Limit)
+	if page.NextOffset() == 0 {
+		return page
+	}
+
+	last := page.items[page.Len()-1].URI().String()
+	return NewPageWithCursor(page.items, len(items), page.NextOffset(), last)
 }
 
 func (d *fakeDriver) sortedRecordURIs() []URI {
@@ -2154,6 +2182,116 @@ func TestStoreWatch(t *testing.T) {
 			}
 			if d.opts.Since != tt.wantSince {
 				t.Fatalf("Since = %q, want %q", d.opts.Since, tt.wantSince)
+			}
+		})
+	}
+}
+
+func TestStoreWatchFilter(t *testing.T) {
+	tests := []struct {
+		name    string
+		scope   string
+		opts    []WatchOption
+		want    string // filter that the driver receives
+		wantErr error
+	}{
+		{
+			name:  "none",
+			scope: "posts",
+		},
+		{
+			name:  "filter",
+			scope: "posts",
+			opts:  []WatchOption{Eq("title", "a")},
+			want:  `{"title":{"eq":"a"}}`,
+		},
+		{
+			name:  "combined",
+			scope: "posts/p-1",
+			opts:  []WatchOption{Eq("title", "a"), Since("1"), FilterJSON(`{"author":"u-1"}`)},
+			want:  `{"$and":[{"title":{"eq":"a"}},{"author":{"eq":"u-1"}}]}`,
+		},
+		{
+			name:  "system fields",
+			scope: "posts",
+			opts:  []WatchOption{FilterJSON(`{"$not":{"$or":[{"id":"p-1"},{"_version":1}]}}`)},
+			want:  `{"$not":{"$or":[{"id":{"eq":"p-1"}},{"_version":{"eq":1}}]}}`,
+		},
+		{
+			name:  "kv attribute",
+			scope: "prefs",
+			opts:  []WatchOption{Eq("editor.size", 2)},
+			want:  `{"editor.size":{"eq":2}}`,
+		},
+		{
+			name:  "namespace scope has no schema",
+			scope: "",
+			opts:  []WatchOption{Eq("anything", 2)},
+			want:  `{"anything":{"eq":2}}`,
+		},
+		{
+			name:    "malformed JSON",
+			scope:   "posts",
+			opts:    []WatchOption{FilterJSON(`{`)},
+			wantErr: ErrInvalidFilter,
+		},
+		{
+			name:    "unsupported operand",
+			scope:   "posts",
+			opts:    []WatchOption{Eq("title", struct{}{})},
+			wantErr: ErrInvalidFilter,
+		},
+		{
+			name:    "null operand",
+			scope:   "",
+			opts:    []WatchOption{Eq("title", nil)},
+			wantErr: ErrInvalidFilter,
+		},
+		{
+			name:    "unknown field",
+			scope:   "posts",
+			opts:    []WatchOption{Or(Eq("title", "a"), Not(Eq("nope", 1)))},
+			wantErr: ErrInvalidFilter,
+		},
+		{
+			name:    "many edge",
+			scope:   "posts/p-1",
+			opts:    []WatchOption{Eq("tags", "go")},
+			wantErr: ErrInvalidFilter,
+		},
+		{
+			name:    "missing schema",
+			scope:   "nope",
+			opts:    []WatchOption{Eq("title", "a")},
+			wantErr: ErrNotFound,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			d := &watchFake{fakeDriver: testDriver()}
+			s := newTestStore(t, d)
+
+			var gotErr error
+			for _, err := range s.Watch(t.Context(), tt.scope, tt.opts...) {
+				gotErr = err
+			}
+			assertErrIs(t, gotErr, tt.wantErr)
+			if tt.wantErr != nil {
+				if d.called("Watch:") {
+					t.Fatal("the driver watched with an invalid filter")
+				}
+				return
+			}
+
+			got := ""
+			if d.opts.Filter != nil {
+				raw, err := d.opts.Filter.MarshalJSON()
+				assertErrIs(t, err, nil)
+				got = string(raw)
+			}
+			if got != tt.want {
+				t.Fatalf("Filter = %s, want %s", got, tt.want)
 			}
 		})
 	}

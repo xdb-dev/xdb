@@ -327,6 +327,7 @@ type Page[T any] struct {
 	items      []T
 	total      int
 	nextOffset int
+	nextCursor string
 }
 
 // NewPage constructs an immutable [Page] from a copy of items. total is the
@@ -339,14 +340,31 @@ func NewPage[T any](items []T, total, nextOffset int) Page[T] {
 	}
 }
 
+// NewPageWithCursor constructs a [Page] like [NewPage] and sets the cursor of
+// the next page. nextCursor is empty on the last page.
+func NewPageWithCursor[T any](items []T, total, nextOffset int, nextCursor string) Page[T] {
+	page := NewPage(items, total, nextOffset)
+	page.nextCursor = nextCursor
+	return page
+}
+
 // Len returns the number of items on this page.
 func (p Page[T]) Len() int { return len(p.items) }
 
 // Total returns the count of all matching items across pages.
 func (p Page[T]) Total() int { return p.total }
 
-// NextOffset returns the offset of the next page.
+// NextOffset returns the offset of the next page. It is 0 on the last page and
+// on every page read with [After].
 func (p Page[T]) NextOffset() int { return p.nextOffset }
+
+// NextCursor returns the opaque, URL-safe cursor of the next page, to pass as
+// [After] with the same [OrderBy] and filters. It is empty on the last page
+// and on pages of links.
+func (p Page[T]) NextCursor() string { return p.nextCursor }
+
+// HasMore reports whether more items follow this page.
+func (p Page[T]) HasMore() bool { return p.nextCursor != "" || p.nextOffset != 0 }
 
 // All iterates over the items on this page in order.
 func (p Page[T]) All() iter.Seq[T] {

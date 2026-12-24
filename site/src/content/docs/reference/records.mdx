@@ -232,7 +232,9 @@ _ = title
 
 <VerbBadge verb="LIST" signature="xdb ls --uri <schema>" />
 
-`List` queries records in a schema with [JSON filters](filters.mdx), multi-field ordering, and offset pagination, returning an immutable `xdb.Page[xdb.Record]`. Multiple `Filter` and `FilterJSON` options passed to `List` are combined with `And`.
+`List` queries records in a schema with [JSON filters](filters.mdx), multi-field ordering, and cursor or offset pagination, returning an immutable `xdb.Page[xdb.Record]`. Multiple `Filter` and `FilterJSON` options passed to `List` are combined with `And`.
+
+`Scan` (`xdb scan`) takes the same options, except `--offset` and `--expand` in the CLI, and streams every matching record page by page. Its limit caps the total number of records. The CLI writes NDJSON unless `-o` is set.
 
 <ParamList title="Parameters">
   <Param name="uri / --uri" type="string" required>Schema URI (`posts` or `xdb://billing/invoices`).</Param>
@@ -241,6 +243,7 @@ _ = title
   <Param name="OrderBy / --order" type="[]string">Sort fields (comma-separated in the CLI). Prefix a field with `-` for descending order (for example `-_updated,title`).</Param>
   <Param name="Limit / --limit" type="int" defaultVal="0">Maximum items per page (`<= 0` uses the store default).</Param>
   <Param name="Offset / --offset" type="int" defaultVal="0">Number of matching items to skip (`>= 0`).</Param>
+  <Param name="After / --after" type="string">Cursor of an earlier page (`page.NextCursor()` or `next_cursor`). Use the same order and filters. It cannot be combined with an offset.</Param>
 </ParamList>
 
 <div slot="rail">
@@ -253,7 +256,13 @@ xdb ls --uri posts \
   --filter '{"status":"published"}' \
   --expand author \
   --order -_updated \
-  --limit 20 --offset 0 -o json
+  --limit 20 -o json
+
+# Next page
+xdb ls --uri posts --order -_updated --limit 20 --after "$NEXT_CURSOR"
+
+# Every record as NDJSON
+xdb scan --uri posts
 ```
 
 </div>
@@ -265,13 +274,17 @@ page, _ := st.List(ctx, "posts",
 	xdb.Expand{"author"},
 	xdb.OrderBy{"-_updated"},
 	xdb.Limit(20),
-	xdb.Offset(0),
+	xdb.After(cursor),
 )
 for rec := range page.All() {
 	_ = rec.URI()
 }
 _ = page.Total()
-_ = page.NextOffset()
+cursor = page.NextCursor()
+
+for rec, err := range st.Scan(ctx, "posts") {
+	_, _ = rec, err
+}
 ```
 
 </div>

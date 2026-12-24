@@ -14,13 +14,14 @@ import CodeTabs from "../../../components/docs/CodeTabs.astro";
 
 ## Stream changes and resume from cursors
 
-<VerbBadge verb="WATCH" signature="xdb watch [--uri <scope>] [--since <cursor>]" />
+<VerbBadge verb="WATCH" signature="xdb watch [--uri <scope>] [--since <cursor>] [--filter <json>]" />
 
 `Store.Watch` (`xdb watch`) streams immutable `xdb.Event` items for a single namespace, schema, or record directly from the store using stateless cursors. In the CLI, `xdb watch` always emits one NDJSON line per event until interrupted (`SIGINT` or `SIGTERM`). In Go, `Watch` returns an `iter.Seq2[xdb.Event, error]` iterator that exits cleanly when `ctx` is canceled or the store closes. Without `Since`, watching starts at the tail of the log; with `Since`, watching replays all retained events strictly after `cursor` before tailing live writes.
 
 <ParamList title="Parameters">
   <Param name="scope / --uri" type="string" defaultVal='""'>Empty `""` (default namespace), namespace URI (`xdb://billing`), schema URI (`posts` or `xdb://billing/invoices`), or record URI (`posts/p-1`). Attribute URIs (`#attr`) fail with `ErrInvalidURI`.</Param>
   <Param name="Since / --since" type="string">Opaque stateless `Event.Cursor()` token from an earlier event in the same namespace database. Any number of consumers may resume from the same cursor.</Param>
+  <Param name="Filter / --filter" type="Filter | FilterJSON">Streams only matching events. The filter sees all attributes of a `put`, the changed attributes of a `patch`, and no attributes of a `delete`, `link`, or `unlink`.</Param>
 </ParamList>
 
 <div slot="rail">
@@ -34,6 +35,9 @@ xdb watch --uri posts
 
 # Stateless replay and tail after a saved cursor
 xdb watch --uri posts --since 41
+
+# Only events that publish a post
+xdb watch --uri posts --filter '{"status":"published"}'
 ```
 
 </div>

@@ -199,26 +199,35 @@ func (a *app) emitValue(u xdb.URI, v xdb.Value) error {
 	})
 }
 
-// listFlags holds the query flags of ls and links.
+// listFlags holds the query flags of ls, scan, and links.
 type listFlags struct {
 	filter string
 	order  string
 	limit  int
 	offset int
+	after  string
 }
 
 func addListFlags(fs *flag.FlagSet) *listFlags {
 	l := &listFlags{}
-	fs.StringVar(&l.filter, "filter", "", `JSON query filter, e.g. '{"status":"published","views":{"gte":100}}'`)
-	fs.StringVar(&l.order, "order", "", "comma-separated sort fields; prefix - for descending, e.g. -_updated,title")
+	l.addQuery(fs)
 	fs.IntVar(&l.limit, "limit", 0, "maximum items per page (0 = store default)")
 	fs.IntVar(&l.offset, "offset", 0, "skip the first N items")
 	return l
 }
 
+func (l *listFlags) addQuery(fs *flag.FlagSet) {
+	fs.StringVar(&l.filter, "filter", "", `JSON query filter, e.g. '{"status":"published","views":{"gte":100}}'`)
+	fs.StringVar(&l.order, "order", "", "comma-separated sort fields; prefix - for descending, e.g. -_updated,title")
+}
+
+func (l *listFlags) addAfter(fs *flag.FlagSet) {
+	fs.StringVar(&l.after, "after", "", "continue after the next_cursor of an earlier ls with the same --order")
+}
+
 // isSet reports whether any query flag has a value.
 func (l *listFlags) isSet() bool {
-	return l.filter != "" || l.order != "" || l.limit != 0 || l.offset != 0
+	return l.filter != "" || l.order != "" || l.limit != 0 || l.offset != 0 || l.after != ""
 }
 
 func (l *listFlags) options() []xdb.ListOption {
@@ -235,6 +244,9 @@ func (l *listFlags) options() []xdb.ListOption {
 	if l.offset != 0 {
 		opts = append(opts, xdb.Offset(l.offset))
 	}
+	if l.after != "" {
+		opts = append(opts, xdb.After(l.after))
+	}
 	return opts
 }
 
@@ -247,6 +259,7 @@ var cmdList = command{
 		uriFlag := fs.String("uri", "", "namespace or schema URI, e.g. posts or xdb://billing")
 		expand := fs.String("expand", "", "comma-separated single edges to hydrate")
 		query := addListFlags(fs)
+		query.addAfter(fs)
 
 		return func(ctx context.Context, a *app, args []string) error {
 			raw, err := resolveURI(*uriFlag, args, false, "xdb ls [--uri <uri>] [flags]")
@@ -256,7 +269,7 @@ var cmdList = command{
 			hasQuery := query.isSet() || *expand != ""
 			if raw == "" {
 				if hasQuery {
-					return usageErr("--filter, --order, --limit, --offset, and --expand need a schema URI")
+					return usageErr("--filter, --order, --limit, --offset, --after, and --expand need a schema URI")
 				}
 				return listNamespaces(ctx, a)
 			}
@@ -271,7 +284,7 @@ var cmdList = command{
 				return usageErr("xdb ls lists a schema; read a record with xdb get")
 			case u.Depth() == 1:
 				if hasQuery {
-					return usageErr("--filter, --order, --limit, --offset, and --expand need a schema URI")
+					return usageErr("--filter, --order, --limit, --offset, --after, and --expand need a schema URI")
 				}
 				return listSchemas(ctx, a, u.NS())
 			}
@@ -290,6 +303,33 @@ var cmdList = command{
 				return err
 			}
 			return a.emitRecords(p)
+		}
+	},
+}
+
+var cmdScan = command{
+	name:    "scan",
+	args:    "[--uri <uri>]",
+	summary: "Stream every matching record of a schema (NDJSON unless -o is set)",
+	maxArgs: 1,
+	setup: func(fs *flag.FlagSet) runFunc {
+		uriFlag := fs.String("uri", "", "schema URI, e.g. posts or xdb://billing/invoices")
+		query := &listFlags{}
+		query.addQuery(fs)
+		query.addAfter(fs)
+		fs.IntVar(&query.limit, "limit", 0, "maximum records in total (0 = all)")
+
+		return func(ctx context.Context, a *app, args []string) error {
+			raw, err := resolveURI(*uriFlag, args, true, "xdb scan --uri <uri> [flags]")
+			if err != nil {
+				return err
+			}
+
+			store, err := a.open()
+			if err != nil {
+				return err
+			}
+			return a.streamRecords(store.Scan(ctx, raw, query.options()...))
 		}
 	},
 }

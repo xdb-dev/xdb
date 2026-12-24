@@ -51,6 +51,7 @@ type column struct {
 	name string   // SQL column name
 	attr string   // record attribute name
 	kind xdb.Kind // value kind
+	null bool     // whether the column can hold NULL
 }
 
 // layout maps the attributes of one schema to its physical table.
@@ -80,6 +81,7 @@ func newLayout(def xdb.SchemaDef) *layout {
 			name: name,
 			attr: name,
 			kind: f.Kind(),
+			null: !f.Required(),
 		})
 	}
 	for name, e := range def.Edges() {
@@ -90,6 +92,7 @@ func newLayout(def xdb.SchemaDef) *layout {
 			name: SingleEdgeColumn(name),
 			attr: name,
 			kind: xdb.String,
+			null: !e.Required(),
 		})
 	}
 	l.selectCols = l.buildSelectList("")
@@ -146,6 +149,11 @@ func (l *layout) resolver(alias string) fieldResolver {
 		}
 		return "", xdb.KindNull, false
 	}
+}
+
+// nullable reports whether the column of an order field can hold NULL.
+func (l *layout) nullable(field string) bool {
+	return l.byAttr[field].null
 }
 
 func prefix(alias string) string {

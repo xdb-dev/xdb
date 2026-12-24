@@ -504,15 +504,15 @@ func TestListRecordsStrict(t *testing.T) {
 	}{
 		{
 			style: "?",
-			rows:  "SELECT " + postsCols + " FROM posts WHERE title = ? ORDER BY views DESC, id ASC LIMIT ? OFFSET ?",
+			rows:  "SELECT " + postsCols + " FROM posts WHERE title = ? ORDER BY views DESC NULLS LAST, id ASC LIMIT ? OFFSET ?",
 			count: "SELECT COUNT(*) FROM posts WHERE title = ?",
-			args:  []any{"Hi", int64(2), int64(1)},
+			args:  []any{"Hi", int64(3), int64(1)},
 		},
 		{
 			style: "$",
-			rows:  "SELECT " + postsCols + " FROM posts WHERE title = $1 ORDER BY views DESC, id ASC LIMIT $2 OFFSET $3",
+			rows:  "SELECT " + postsCols + " FROM posts WHERE title = $1 ORDER BY views DESC NULLS LAST, id ASC LIMIT $2 OFFSET $3",
 			count: "SELECT COUNT(*) FROM posts WHERE title = $1",
-			args:  []any{"Hi", int64(2), int64(1)},
+			args:  []any{"Hi", int64(3), int64(1)},
 		},
 	}
 
@@ -521,7 +521,7 @@ func TestListRecordsStrict(t *testing.T) {
 			env := newTestEnv(t, tc.style)
 			env.db.define(t, postsSchema())
 			env.db.on("SELECT COUNT(*) FROM posts", fakeResult{rows: [][]any{{int64(5)}}})
-			env.db.on("SELECT "+postsCols+" FROM posts", fakeResult{rows: [][]any{postRow(1), postRow(2)}})
+			env.db.on("SELECT "+postsCols+" FROM posts", fakeResult{rows: [][]any{postRow(1), postRow(2), postRow(3)}})
 
 			filter := xdb.Eq("title", "Hi")
 			page, err := env.store.ListRecords(ctx, mustURI(t, "posts"), xdb.ListOptions{

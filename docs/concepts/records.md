@@ -111,6 +111,14 @@ _, _ = posts.Patch(ctx, "p-1", []xdb.AttrPair{
 
 // List returns Page[Item[Post]], pairing each decoded struct with its Record.
 page, _ := posts.List(ctx, xdb.Gte("views", 10), xdb.OrderBy{"-views"})
+
+// Scan streams every Item[Post] page by page.
+for item, err := range posts.Scan(ctx) {
+	if err != nil {
+		break
+	}
+	fmt.Println(item.Value().Title)
+}
 for item := range page.All() {
 	fmt.Println(item.Value().ID, item.Value().Title, item.Record().Version())
 }

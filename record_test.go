@@ -533,6 +533,30 @@ func TestPageNew(t *testing.T) {
 	}
 }
 
+func TestPageCursor(t *testing.T) {
+	tests := []struct {
+		name string
+		page Page[string]
+		more bool
+	}{
+		{"last page", NewPage([]string{"a"}, 1, 0), false},
+		{"offset only", NewPage([]string{"a"}, 2, 1), true},
+		{"cursor", NewPageWithCursor([]string{"a"}, 2, 0, "c"), true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if tt.page.HasMore() != tt.more {
+				t.Errorf("HasMore() = %v, want %v", tt.page.HasMore(), tt.more)
+			}
+		})
+	}
+
+	if got := tests[2].page.NextCursor(); got != "c" {
+		t.Errorf("NextCursor() = %q, want c", got)
+	}
+}
+
 func TestPageZero(t *testing.T) {
 	var page Page[Record]
 

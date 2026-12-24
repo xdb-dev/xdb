@@ -19,7 +19,7 @@ var describeTopics = []struct {
 	{"schema", "declarative JSON schema format (fields, edges, mode, defaults)"},
 	{"batch", "NDJSON op formats for xdb batch"},
 	{"types", "value types, their JSON wire form, and their SQL columns"},
-	{"filters", "JSON query operators for --filter"},
+	{"filters", "JSON query operators for --filter in ls, scan, links, and watch"},
 	{"errors", "error codes and exit codes"},
 	{"--uri <schema>", "the live schema from the store"},
 }

@@ -53,6 +53,11 @@
 //     contains, starts_with, and ends_with are case-sensitive and treat % and
 //     _ as plain characters.
 //   - [xdb.Page.NextOffset] is 0 on the last page.
+//   - [xdb.Page.NextCursor] is empty on the last page. Pages joined by
+//     [xdb.After] equal the unpaginated list for every [xdb.OrderBy], with
+//     nulls and ties, and writes before the cursor do not shift them.
+//   - [xdb.WatchOptions.Filter] sees the attributes in a put or patch event,
+//     and no attributes in any other event.
 //   - A [xdb.Single] edge is an attribute that holds the target record ID.
 //   - [xdb.Store.Walk] does not return the start record, reports the shortest
 //     hop depth of each record, stops on cycles, and caps depth at 16 when

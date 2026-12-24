@@ -69,6 +69,10 @@ Both `driver/sqlite` and `driver/postgres` implement `Driver` and all six option
 
 `github.com/xdb-dev/xdb/driver/sqlstore` implements `Driver`, `TxDriver`, `WalkDriver`, `MigrationDriver`, and `WatchDriver` over `database/sql` and a compact `sqlstore.Dialect` interface. Adding another relational backend such as DuckDB, libSQL, or MySQL only requires implementing `Dialect` (namespace DB lifecycle, placeholders, value encoding, string and `IN` expressions, DDL generation, recursive walk SQL, and watch) and calling `sqlstore.New(dialect)`.
 
+### Keyset Cursors
+
+`sqlstore` owns the format of the `xdb.After` cursor and compiles it to a `WHERE` condition with `sqlstore.Keyset`. `driver/postgres` uses the same code. A driver receives the cursor in `ListOptions.After`, returns the next one with `xdb.NewPageWithCursor`, and can skip the total when `ListOptions.SkipTotal` is set. When a driver returns only `NextOffset`, `Store.Scan` continues by offset.
+
 ### Prepared Statement Cache
 
 `sqlstore.Store` maintains a dedicated prepared statement cache (`stmtCache`) for each namespace `*sql.DB`:

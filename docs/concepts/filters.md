@@ -6,7 +6,7 @@ package: github.com/xdb-dev/xdb, github.com/xdb-dev/xdb/driver/sqlstore
 
 # Filters
 
-An `xdb.Filter` selects records or links in `Store.List`, `Store.Neighbors`, `Store.Backlinks`, and `Collection.List`. Build a filter from JSON (`xdb.ParseFilter`, `xdb.FilterJSON`, or CLI `--filter`) or from typed Go constructors (`xdb.Eq`, `xdb.Gte`, `xdb.And`).
+An `xdb.Filter` selects records, links, or events in `Store.List`, `Store.Scan`, `Store.Neighbors`, `Store.Backlinks`, `Store.Watch`, and the `List` and `Scan` methods of `Collection`. Build a filter from JSON (`xdb.ParseFilter`, `xdb.FilterJSON`, or CLI `--filter`) or from typed Go constructors (`xdb.Eq`, `xdb.Gte`, `xdb.And`).
 
 ```mermaid
 flowchart LR
@@ -40,7 +40,7 @@ Parsing rules:
 
 ## Operators and Go Constructors
 
-Every `xdb.Filter` implements `xdb.ListOption` directly. Passing multiple `Filter` or `FilterJSON` options to one query combines them with `xdb.And`.
+Every `xdb.Filter` implements `xdb.ListOption` and `xdb.WatchOption` directly. See [Watch](watch.md) for how a filter reads an event. Passing multiple `Filter` or `FilterJSON` options to one query combines them with `xdb.And`.
 
 | `FilterOp` | JSON Form | Go Constructor | Operand Rule |
 | ---------- | --------- | -------------- | ------------ |

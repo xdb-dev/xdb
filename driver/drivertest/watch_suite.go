@@ -100,6 +100,8 @@ func (h *harness) testWatch(t *testing.T) {
 		requireStrings(t, got, []string{"put", "patch"}, "record-scoped events")
 	})
 
+	e.testWatchFilter(t, cursor)
+
 	t.Run("SinceIsStateless", func(t *testing.T) {
 		// Two watchers from one cursor see the same events.
 		first := e.watch(t, n3, xdb.Since(cursor))
@@ -109,6 +111,47 @@ func (h *harness) testWatch(t *testing.T) {
 		b := second.next(t)
 		requireEqual(t, a.Op(), b.Op(), "first event op of two resumed watchers")
 		requireEqual(t, a.Version(), b.Version(), "first event version of two resumed watchers")
+	})
+}
+
+// testWatchFilter resumes after cursor, which precedes the put and the patch
+// of notes/n-3.
+func (e *env) testWatchFilter(t *testing.T, cursor string) {
+	n3 := recordURI("notes", "n-3")
+
+	t.Run("Filter", func(t *testing.T) {
+		filtered := e.watch(t, "xdb:///notes",
+			xdb.Since(cursor),
+			xdb.Eq("status", "resumed"),
+			xdb.FilterJSON(`{"id":{"starts_with":"n-"}}`),
+		)
+		ev := filtered.next(t)
+		requireEqual(t, ev.Op(), xdb.EventPatch, "first filtered event op")
+		requireEqual(t, ev.URI().ID(), "n-3", "first filtered event ID")
+
+		// The live tail skips what does not match, and a filtered cursor resumes.
+		n4 := recordURI("notes", "n-4")
+		e.put(t, n4, xdb.Attr("title", "live"), xdb.Attr("status", "open"))
+		e.link(t, n4, "refs", n3)
+		e.put(t, n4, xdb.Attr("title", "live"), xdb.Attr("status", "resumed"))
+
+		live := filtered.next(t)
+		requireEqual(t, live.URI().ID(), "n-4", "live filtered event ID")
+		requireEqual(t, live.Version(), int64(2), "live filtered event version")
+
+		again := e.watch(t, "xdb:///notes", xdb.Since(ev.Cursor()), xdb.Eq("status", "resumed"))
+		requireEqual(t, again.next(t).Version(), int64(2), "resumed filtered event version")
+	})
+
+	t.Run("FilterRejects", func(t *testing.T) {
+		for _, opt := range []xdb.WatchOption{xdb.Eq("nope", 1), xdb.FilterJSON(`{`)} {
+			var got error
+			for _, err := range e.store.Watch(e.ctx, "xdb:///notes", opt) {
+				got = err
+				break
+			}
+			requireErrorIs(t, got, xdb.ErrInvalidFilter, "Watch with a bad filter")
+		}
 	})
 }
 

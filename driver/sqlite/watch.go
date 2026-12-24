@@ -29,6 +29,8 @@ const (
 //
 // A schema scope matches the events of that schema only ("notes/" never
 // matches "notes_log/"), and a record scope matches one record exactly.
+// An event that does not match [xdb.WatchOptions.Filter] is skipped, by the
+// rules of [sqlstore.MatchEvent].
 // The watch stops without an error when ctx ends or the driver closes.
 func (d *dialect) Watch(ctx context.Context, scope xdb.URI, opts xdb.WatchOptions) iter.Seq2[xdb.Event, error] {
 	return func(yield func(xdb.Event, error) bool) {
@@ -61,6 +63,7 @@ type watch struct {
 	q      querier
 	conn   *sql.Conn // nil for an in-memory database
 	match  func(uri string) bool
+	filter *xdb.Filter
 	cursor int64
 }
 
@@ -79,10 +82,11 @@ func (d *dialect) startWatch(ctx context.Context, scope xdb.URI, opts xdb.WatchO
 	}
 
 	w := &watch{
-		d:     d,
-		ns:    scope.NS(),
-		q:     db,
-		match: scopeMatcher(scope),
+		d:      d,
+		ns:     scope.NS(),
+		q:      db,
+		match:  scopeMatcher(scope),
+		filter: opts.Filter,
 	}
 
 	// PRAGMA data_version changes when another connection commits, so a
@@ -177,7 +181,7 @@ func (w *watch) drain(ctx context.Context, yield func(xdb.Event, error) bool) (b
 }
 
 // fetch reads the next batch of the log, advances the cursor past it, and
-// returns the events in scope and the number of rows read. It closes the
+// returns the events in scope that match the filter and the number of rows read. It closes the
 // rows before the caller yields, so a slow consumer holds no connection.
 func (w *watch) fetch(ctx context.Context) ([]xdb.Event, int, error) {
 	query := "SELECT seq, op, uri, version, data, ts FROM " + sqlstore.EventsTable +
@@ -213,7 +217,13 @@ func (w *watch) fetch(ctx context.Context) ([]xdb.Event, int, error) {
 		if err != nil {
 			return nil, 0, err
 		}
-		events = append(events, ev)
+		matched, err := sqlstore.MatchEvent(w.filter, ev)
+		if err != nil {
+			return nil, 0, err
+		}
+		if matched {
+			events = append(events, ev)
+		}
 	}
 	if err := rows.Err(); err != nil {
 		return nil, 0, w.d.ClassifyError(err)

@@ -134,6 +134,15 @@ func (b *builder) binds(vals ...any) string {
 	return strings.Join(marks, ", ")
 }
 
+// bindValue binds v in the encoding of the dialect.
+func (b *builder) bindValue(v xdb.Value) (string, error) {
+	arg, err := b.d.EncodeValue(v)
+	if err != nil {
+		return "", err
+	}
+	return b.bind(arg), nil
+}
+
 // in returns the membership test of col against vals from
 // [dialect.InExpr].
 func (b *builder) in(col string, vals []any) string {

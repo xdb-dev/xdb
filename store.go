@@ -20,6 +20,7 @@ type Session interface {
 	GetMany(ctx context.Context, uris []string, opts ...GetOption) (map[string]Record, error)
 	GetField(ctx context.Context, uri string) (Value, error)
 	List(ctx context.Context, uri string, opts ...ListOption) (Page[Record], error)
+	Scan(ctx context.Context, uri string, opts ...ListOption) iter.Seq2[Record, error]
 	Put(ctx context.Context, rec Record, opts ...WriteOption) (Record, error)
 	PutMany(ctx context.Context, recs []Record) ([]Record, error)
 	Patch(ctx context.Context, rec Record, opts ...WriteOption) (Record, error)
@@ -353,6 +354,9 @@ func (s *Store) GetField(ctx context.Context, uri string) (Value, error) {
 // List queries records under a schema URI with JSON query filters, ordering,
 // and pagination. All [Filter] and [FilterJSON] options are parsed and
 // AND-combined before calling the driver.
+//
+// Pass [Page.NextCursor] as [After] to read the next page. To read every
+// record, use [Store.Scan].
 func (s *Store) List(ctx context.Context, uri string, opts ...ListOption) (Page[Record], error) {
 	return s.ops().list(ctx, uri, opts)
 }
@@ -494,6 +498,13 @@ func (s *Store) Tx(ctx context.Context, ns string, fn func(tx *Tx) error) error 
 //
 // An empty scope watches the default namespace. A driver without
 // [WatchDriver] yields one [ErrUnsupported] error.
+//
+// [Filter] and [FilterJSON] options keep only the matching events. A filter
+// reads the attributes in the event itself, plus id, _version, and _updated.
+// So a patch event matches on the attributes that the patch changed, and a
+// delete, link, or unlink event has no attributes. Under a schema or record
+// scope, a filter on a field that the schema does not declare yields
+// [ErrInvalidFilter].
 func (s *Store) Watch(ctx context.Context, scope string, opts ...WatchOption) iter.Seq2[Event, error] {
 	u, err := parseWatchScope(scope)
 	if err != nil {
@@ -511,7 +522,69 @@ func (s *Store) Watch(ctx context.Context, scope string, opts ...WatchOption) it
 			opt.applyWatch(&wo)
 		}
 	}
-	return wd.Watch(ctx, u, wo)
+
+	wo.Filter, err = resolveFilter(wo.Filter, wo.rawFilters)
+	if err != nil {
+		return errorSeq(err)
+	}
+	wo.rawFilters = nil
+	if wo.Filter == nil {
+		return wd.Watch(ctx, u, wo)
+	}
+
+	return func(yield func(Event, error) bool) {
+		if err := s.checkWatchFilter(ctx, u, *wo.Filter); err != nil {
+			yield(Event{}, err)
+			return
+		}
+		wd.Watch(ctx, u, wo)(yield)
+	}
+}
+
+// checkWatchFilter checks the operands of f and, under a schema or record
+// scope, its fields. No SQL compiler sees a watch filter, so a mistake would
+// otherwise match nothing in silence.
+func (s *Store) checkWatchFilter(ctx context.Context, scope URI, f Filter) error {
+	if _, err := f.MarshalJSON(); err != nil {
+		return filterError(err)
+	}
+	if scope.Schema() == "" {
+		return nil
+	}
+
+	def, err := s.drv.GetSchema(ctx, scope.SchemaURI())
+	if err != nil {
+		return err
+	}
+	if def.Mode() == ModeKV {
+		return nil
+	}
+	return checkFilterFields(def, f)
+}
+
+// checkFilterFields rejects a term of f on an attribute that records of def
+// cannot hold.
+func checkFilterFields(def SchemaDef, f Filter) error {
+	if f.isLeaf() {
+		_, isField := def.Field(f.field)
+		e, isEdge := def.Edge(f.field)
+		isSingle := isEdge && e.Cardinality() == Single
+		isSystem := f.field == "id" || f.field == "_version" || f.field == "_updated"
+		if !isField && !isSingle && !isSystem {
+			return invalidFilter("unknown field %q", f.field)
+		}
+		return nil
+	}
+
+	if f.not != nil {
+		return checkFilterFields(def, *f.not)
+	}
+	for _, t := range slices.Concat(f.and, f.or) {
+		if err := checkFilterFields(def, t); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func parseWatchScope(scope string) (URI, error) {
@@ -751,24 +824,33 @@ func (o ops) getField(ctx context.Context, uri string) (Value, error) {
 }
 
 func (o ops) list(ctx context.Context, uri string, opts []ListOption) (Page[Record], error) {
-	u, err := parseSchemaURI(uri)
+	u, lo, err := o.listRequest(uri, opts)
 	if err != nil {
 		return Page[Record]{}, err
 	}
+	return o.drv.ListRecords(ctx, u, lo)
+}
+
+// listRequest checks the schema URI and the options of a list or scan.
+func (o ops) listRequest(uri string, opts []ListOption) (URI, ListOptions, error) {
+	u, err := parseSchemaURI(uri)
+	if err != nil {
+		return URI{}, ListOptions{}, err
+	}
 	if err = o.inScope(u); err != nil {
-		return Page[Record]{}, err
+		return URI{}, ListOptions{}, err
 	}
 
 	lo, err := resolveList(opts)
 	if err != nil {
-		return Page[Record]{}, err
+		return URI{}, ListOptions{}, err
 	}
 	for _, edge := range lo.Expand {
 		if err := checkEdgeName(edge); err != nil {
-			return Page[Record]{}, err
+			return URI{}, ListOptions{}, err
 		}
 	}
-	return o.drv.ListRecords(ctx, u, lo)
+	return u, lo, nil
 }
 
 func (o ops) put(ctx context.Context, rec Record, opts []WriteOption) (Record, error) {
@@ -991,7 +1073,7 @@ func (o ops) neighbors(ctx context.Context, src, edge string, opts []ListOption)
 		return Page[Link]{}, err
 	}
 
-	lo, err := resolveList(opts)
+	lo, err := resolveLinkList(opts)
 	if err != nil {
 		return Page[Link]{}, err
 	}
@@ -1012,7 +1094,7 @@ func (o ops) backlinks(ctx context.Context, dst, schemaEdge string, opts []ListO
 		return Page[Link]{}, err
 	}
 
-	lo, err := resolveList(opts)
+	lo, err := resolveLinkList(opts)
 	if err != nil {
 		return Page[Link]{}, err
 	}
@@ -1274,35 +1356,61 @@ func resolveList(opts []ListOption) (ListOptions, error) {
 		return ListOptions{}, invalidArg(ErrInvalidArgument, "", "offset %d must not be negative", lo.Offset)
 	}
 
-	filters := make([]Filter, 0, len(lo.rawFilters)+1)
-	if lo.Filter != nil {
-		filters = append(filters, *lo.Filter)
+	if lo.After != "" && lo.Offset != 0 {
+		return ListOptions{}, invalidArg(ErrInvalidArgument, "", "after and offset cannot be combined")
 	}
-	for _, raw := range lo.rawFilters {
+
+	filter, err := resolveFilter(lo.Filter, lo.rawFilters)
+	if err != nil {
+		return ListOptions{}, err
+	}
+	lo.Filter = filter
+	lo.rawFilters = nil
+	return lo, nil
+}
+
+// resolveLinkList is [resolveList] for links, which page by offset only.
+func resolveLinkList(opts []ListOption) (ListOptions, error) {
+	lo, err := resolveList(opts)
+	if err != nil {
+		return ListOptions{}, err
+	}
+	if lo.After != "" {
+		return ListOptions{}, invalidArg(ErrInvalidArgument, "", "links do not support after: page them with offset")
+	}
+	return lo, nil
+}
+
+// resolveFilter parses raws and AND-combines them with filter. It returns nil
+// when there is no filter.
+func resolveFilter(filter *Filter, raws []json.RawMessage) (*Filter, error) {
+	filters := make([]Filter, 0, len(raws)+1)
+	if filter != nil {
+		filters = append(filters, *filter)
+	}
+	for _, raw := range raws {
 		f, err := ParseFilter(raw)
 		if err != nil {
-			return ListOptions{}, err
+			return nil, err
 		}
 		filters = append(filters, f)
 	}
 
 	for _, f := range filters {
 		if err := f.Err(); err != nil {
-			return ListOptions{}, filterError(err)
+			return nil, filterError(err)
 		}
 	}
 
-	lo.rawFilters = nil
-	lo.Filter = nil
 	switch len(filters) {
 	case 0:
+		return nil, nil
 	case 1:
-		lo.Filter = &filters[0]
+		return &filters[0], nil
 	default:
 		combined := And(filters...)
-		lo.Filter = &combined
+		return &combined, nil
 	}
-	return lo, nil
 }
 
 // filterError makes err of a constructed [Filter] match [ErrInvalidFilter].
@@ -1538,14 +1646,16 @@ func (v IfVersion) applyWrite(w *WriteOptions) {
 	w.IfVersion = &n
 }
 
-// ListOptions holds resolved options for [Store.List], [Store.Neighbors], and
-// [Store.Backlinks]. Drivers receive only the resolved Filter (all [FilterJSON]
+// ListOptions holds resolved options for [Store.List], [Store.Scan],
+// [Store.Neighbors], and [Store.Backlinks]. Drivers receive only the resolved Filter (all [FilterJSON]
 // options are parsed and AND-combined by [Store] beforehand).
 type ListOptions struct {
 	Filter         *Filter
 	OrderBy        []string
 	Limit          int // <= 0 means store default
 	Offset         int
+	After          string   // cursor of ListRecords; never set with Offset
+	SkipTotal      bool     // set by Scan: the driver may leave Page.Total at 0
 	IncludeRecords bool     // hydrates Link.Record on Neighbors/Backlinks
 	Expand         []string // hydrates named Single edges on List
 	rawFilters     []json.RawMessage
@@ -1568,6 +1678,18 @@ func (n Limit) applyList(l *ListOptions) { l.Limit = int(n) }
 type Offset int
 
 func (n Offset) applyList(l *ListOptions) { l.Offset = int(n) }
+
+// After continues [Store.List] or [Store.Scan] after the last item of an
+// earlier page, given its [Page.NextCursor]. Pass the same [OrderBy] and
+// filters as for that page. Unlike [Offset], it does not read the skipped
+// items, and writes between two pages do not shift the next one.
+//
+// A malformed cursor, a cursor of another [OrderBy], and a combination with
+// [Offset] return [ErrInvalidArgument]. An empty After starts at the first
+// item.
+type After string
+
+func (c After) applyList(l *ListOptions) { l.After = string(c) }
 
 // IncludeRecordsFlag hydrates [Link.Record] on [Store.Neighbors] and [Store.Backlinks].
 type IncludeRecordsFlag struct{}

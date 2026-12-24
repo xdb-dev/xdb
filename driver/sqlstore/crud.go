@@ -496,13 +496,13 @@ func (s *Store) rowList(ctx context.Context, q execer, l *layout, ns string, opt
 	}
 
 	b := newBuilder(s.dialect)
-	where, err := whereClause(b, opts.Filter, resolve, "")
+	where, err := pageClause(b, l, opts)
 	if err != nil {
 		return xdb.Page[xdb.Record]{}, err
 	}
 
 	query := "SELECT " + l.selectCSV + " FROM " + l.table + where +
-		" ORDER BY " + order + limitOffset(b, opts)
+		" ORDER BY " + order + limitOffset(b, Lookahead(opts))
 
 	rows, err := q.QueryContext(ctx, query, b.args...)
 	if err != nil {
@@ -529,24 +529,59 @@ func (s *Store) rowList(ctx context.Context, q execer, l *layout, ns string, opt
 		return xdb.Page[xdb.Record]{}, s.classify(err)
 	}
 
+	// The cursor needs the stored values, so it comes before the expansion.
+	recs, next, cursor := CutPage(recs, opts)
 	if len(opts.Expand) > 0 {
 		recs, err = s.expandMany(ctx, q, l, recs, opts.Expand)
 		if err != nil {
 			return xdb.Page[xdb.Record]{}, err
 		}
 	}
+	if opts.SkipTotal {
+		return xdb.NewPageWithCursor(recs, 0, next, cursor), nil
+	}
 
-	cb := newBuilder(s.dialect)
-	countWhere, err := whereClause(cb, opts.Filter, resolve, "")
+	total, err := s.rowCount(ctx, q, l, opts.Filter)
 	if err != nil {
 		return xdb.Page[xdb.Record]{}, err
 	}
-	total, err := s.count(ctx, q, "SELECT COUNT(*) FROM "+l.table+countWhere, cb.args)
+	return xdb.NewPageWithCursor(recs, total, next, cursor), nil
+}
+
+// rowCount returns the number of rows that match filter.
+func (s *Store) rowCount(ctx context.Context, q execer, l *layout, filter *xdb.Filter) (int, error) {
+	b := newBuilder(s.dialect)
+	where, err := whereClause(b, filter, l.resolver(""), "")
 	if err != nil {
-		return xdb.Page[xdb.Record]{}, err
+		return 0, err
+	}
+	return s.count(ctx, q, "SELECT COUNT(*) FROM "+l.table+where, b.args)
+}
+
+// pageClause returns the WHERE clause of a page: opts.Filter and, with
+// opts.After, the rows after the cursor.
+func pageClause(b *builder, l *layout, opts xdb.ListOptions) (string, error) {
+	resolve := l.resolver("")
+	if opts.After == "" {
+		return whereClause(b, opts.Filter, resolve, "")
 	}
 
-	return xdb.NewPage(recs, total, nextOffset(opts.Offset, len(recs), total)), nil
+	c, err := ParseCursor(opts.After, opts.OrderBy)
+	if err != nil {
+		return "", err
+	}
+	k := Keyset{
+		Cursor:   c,
+		Resolve:  resolve,
+		Nullable: l.nullable,
+		NullsLow: true,
+		Bind:     b.bindValue,
+	}
+	after, err := k.SQL()
+	if err != nil {
+		return "", err
+	}
+	return whereClause(b, opts.Filter, resolve, after)
 }
 
 // whereClause returns " WHERE <cond>" for base and filter, joined by AND, or

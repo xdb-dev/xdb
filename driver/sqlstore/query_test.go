@@ -273,11 +273,11 @@ func TestCompileOrder(t *testing.T) {
 		wantErr error
 	}{
 		{name: "default", want: "id ASC"},
-		{name: "descending", order: []string{"-views"}, want: "views DESC, id ASC"},
-		{name: "id given", order: []string{"title", "-id"}, want: "title ASC, id DESC"},
+		{name: "descending", order: []string{"-views"}, want: "views DESC NULLS LAST, id ASC"},
+		{name: "id given", order: []string{"title", "-id"}, want: "title ASC NULLS FIRST, id DESC"},
 		{name: "system field", order: []string{"-_updated"}, want: "_updated DESC, id ASC"},
-		{name: "single edge", order: []string{"author"}, want: "author_id ASC, id ASC"},
-		{name: "alias", alias: "t", order: []string{"title"}, want: "t.title ASC, t.id ASC"},
+		{name: "single edge", order: []string{"author"}, want: "author_id ASC NULLS FIRST, id ASC"},
+		{name: "alias", alias: "t", order: []string{"title"}, want: "t.title ASC NULLS FIRST, t.id ASC"},
 		{name: "unknown field", order: []string{"bad"}, wantErr: xdb.ErrInvalidArgument},
 		{name: "empty field", order: []string{"-"}, wantErr: xdb.ErrInvalidArgument},
 	}
