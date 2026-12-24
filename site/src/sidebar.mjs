@@ -101,6 +101,7 @@ export const sidebar = [
     label: "xdb.js",
     items: [
       { label: "Guide", slug: "docs/js" },
+      { label: "Live Playground", slug: "docs/js/examples" },
       { label: "API Reference", slug: "docs/js/reference" },
     ],
   },

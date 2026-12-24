@@ -1,17 +1,17 @@
 ---
 title: Use XDB in TypeScript & the browser (xdb.js)
-description: Run typed records, graph edges, optimistic Zod collections, live joins, React 19 hooks, and daemon sync in TypeScript and the browser with @xdb-dev/xdb.
+description: Run typed records, graph edges, optimistic Zod collections, live joins, ModeKV Datalog queries, React 19 hooks, and daemon sync in TypeScript and the browser with @xdb-dev/xdb.
 read_when:
   - You build a browser or TypeScript app on XDB
-  - You want optimistic local collections backed by IndexedDB with field-level live queries
+  - You want optimistic local collections backed by IndexedDB with field-level live queries or ModeKV Datalog
   - You sync a browser store with `xdb serve` or a custom backend like LittleWork
 ---
 
-`@xdb-dev/xdb` (`xdb.js`) is the TypeScript and browser edition of XDB. It implements the same v0.2 data model as Go XDB — immutable records (`_uri`, `_version`, `_updated`), `strict` and `kv` schemas, `single`/`many`/`*` graph edges, JSON filters with SQL three-valued logic and `icontains`, batched reads/writes, single-namespace transactions, and cursor-based `Watch` events — with an optimistic reactive layer on top for browser UIs.
+`@xdb-dev/xdb` (`xdb.js`) is the TypeScript and browser edition of XDB. It implements the same v0.2 data model as Go XDB — immutable records (`_uri`, `_version`, `_updated`), `strict` and `kv` schemas, `single`/`many`/`*` graph edges, JSON filters with SQL three-valued logic and `icontains`, batched reads/writes, single-namespace transactions, and cursor-based `Watch` events — with an optimistic reactive layer and an opt-in `ModeKV` Datalog engine for browser UIs.
 
 ## 1. Install and open a database
 
-Install `@xdb-dev/xdb` (and optionally `zod` for typed schema validation):
+Install `@xdb-dev/xdb` (and `zod` when using Zod schemas for typed collections):
 
 ```bash
 pnpm add @xdb-dev/xdb zod
@@ -24,88 +24,99 @@ import { z } from "zod";
 import { createDB, createCollection } from "@xdb-dev/xdb";
 import { idb } from "@xdb-dev/xdb/idb";
 
-const User = z.object({
+const Director = z.object({
   id: z.string(),
   name: z.string(),
-  active: z.boolean().default(true),
+  country: z.string(),
 });
 
-const Post = z.object({
+const Movie = z.object({
   id: z.string(),
   title: z.string(),
-  author: z.string(), // single edge target ID
-  views: z.number().int().default(0),
+  year: z.number().int(),
+  director: z.string(), // single edge target ID
+  rating: z.number().default(8.0),
+  votes: z.number().int().default(0),
 });
 
-export const users = createCollection({ uri: "xdb://app/users", schema: User });
-export const posts = createCollection({
-  uri: "xdb://app/posts",
-  schema: Post,
+export const directors = createCollection({
+  uri: "xdb://imdb/directors",
+  schema: Director,
+});
+
+export const movies = createCollection({
+  uri: "xdb://imdb/movies",
+  schema: Movie,
   edges: {
-    author: { target: "users", cardinality: "single", required: true },
-    tags: { target: "tags", cardinality: "many" },
-    mentions: { target: "*" },
+    director: { target: "directors", cardinality: "single", required: true },
+    genres: { target: "genres", cardinality: "many" },
+    related: { target: "*" },
   },
 });
 
 const db = await createDB({
-  driver: idb("myapp"),
-  collections: { users, posts },
+  driver: idb("xdb-imdb"),
+  collections: { directors, movies },
 });
 ```
 
-Without a `schema`, a collection defaults to `kv` mode for arbitrary key-value attributes.
+Omitting `schema` opens a collection in `kv` mode for arbitrary key-value attributes.
 
 ## 2. Optimistic writes, inline expand, and graph edges
 
-Collection writes (`insert`, `update`, `delete`) apply synchronously to the in-memory `RecordCache` so UI updates immediately, then persist asynchronously through the `Driver`. If the driver rejects (for example, a foreign-key `SCHEMA_VIOLATION` or `UNIQUE_VIOLATION`), the cache rolls back automatically and `tx.isPersisted.promise` rejects with an `XDBError`:
+Collection writes (`insert`, `update`, `delete`) apply synchronously to the in-memory `RecordCache` so UI updates immediately, then persist asynchronously through the `Driver`. When the driver rejects a write (for example, a foreign-key `SCHEMA_VIOLATION` or `UNIQUE_VIOLATION`), the cache rolls back automatically and `tx.isPersisted.promise` rejects with an `XDBError`:
 
 ```ts
-users.insert({ id: "u-1", name: "Ada", active: true });
-const tx = posts.insert({
-  id: "p-1",
-  title: "First principles",
-  author: "u-1",
-  views: 0,
+directors.insert({ id: "d-nolan", name: "Christopher Nolan", country: "UK" });
+
+const tx = movies.insert({
+  id: "m-inception",
+  title: "Inception",
+  year: 2010,
+  director: "d-nolan",
+  rating: 8.8,
+  votes: 2500,
 });
 await tx.isPersisted.promise;
 
-posts.update("p-1", (draft) => {
-  draft.views += 1;
+movies.update("m-inception", (draft) => {
+  draft.votes += 100;
 });
 
 // Hydrate single edges inline synchronously from cache
-const hydrated = posts.get("p-1", { expand: ["author"] });
-// hydrated.author => { id: "u-1", name: "Ada", active: true }
+const hydrated = movies.get("m-inception", { expand: ["director"] });
+// hydrated.director => { id: "d-nolan", name: "Christopher Nolan", country: "UK" }
 
 // Many and polymorphic edges + cycle-safe walk
-await posts.link("p-1", "tags", "xdb://app/tags/ts", { pinned: true });
-const tags = await posts.neighbors("p-1", "tags", { includeRecords: true });
-const related = await posts.walk("p-1", "mentions", { maxDepth: 4 });
+await movies.link("m-inception", "genres", "xdb://imdb/genres/sci-fi", { primary: true });
+const genres = await movies.neighbors("m-inception", "genres", { includeRecords: true });
+const linked = await movies.walk("m-inception", "related", { maxDepth: 4 });
 ```
 
 ## 3. Fluent live queries and React 19 hooks
 
-`db.live` and React's `useLiveQuery` execute fluent joins directly against `RecordCache` and track **field-level footprints**. Updating `post.views` will not re-run or re-render a live query that only selected `post.title`:
+`db.live` and React's `useLiveQuery` execute fluent joins directly against `RecordCache` and track **field-level footprints**. A query that reads `movie.title` subscribes only to `movies#title`, so mutations to `movie.votes` leave that query untouched:
 
 ```tsx
 import { XDBProvider, useLiveQuery, useRecord } from "@xdb-dev/xdb/react";
-import { and, eq, gt, icontains } from "@xdb-dev/xdb";
+import { and, eq, gte, icontains } from "@xdb-dev/xdb";
 
-function PopularPosts() {
+function TopMovies() {
   const { data } = useLiveQuery((q) =>
     q
-      .from({ post: posts })
-      .innerJoin({ user: users }, ({ post, user }) => eq(post.author, user.id))
-      .where(({ post, user }) =>
-        and(gt(post.views, 100), icontains(post.title, "xdb"), eq(user.active, true)),
+      .from({ movie: movies })
+      .innerJoin({ dir: directors }, ({ movie, dir }) => eq(movie.director, dir.id))
+      .where(({ movie }) =>
+        and(gte(movie.rating, 8.5), gte(movie.votes, 1000), icontains(movie.title, "in")),
       )
-      .select(({ post, user }) => ({
-        id: post.id,
-        title: post.title,
-        by: user.name,
+      .select(({ movie, dir }) => ({
+        id: movie.id,
+        title: movie.title,
+        year: movie.year,
+        director: dir.name,
+        rating: movie.rating,
       }))
-      .orderBy(({ post }) => post.views, "desc")
+      .orderBy(({ movie }) => movie.votes, "desc")
       .limit(20),
   );
 
@@ -113,7 +124,7 @@ function PopularPosts() {
     <ul>
       {data.map((row) => (
         <li key={row.id}>
-          {row.title} — {row.by}
+          {row.title} ({row.year}) — {row.director} ★ {row.rating}
         </li>
       ))}
     </ul>
@@ -123,21 +134,70 @@ function PopularPosts() {
 
 ## 4. Direct Store, JSON filters, and batch operations
 
-The underlying `db.store` exposes the exact Go XDB v0.2 async surface (`define`, `plan`, `apply`, `get`, `getMany`, `list`, `put`, `putMany`, `patch`, `delete`, `deleteMany`, `link`, `unlink`, `neighbors`, `backlinks`, `walk`, `tx`, `watch`):
+The underlying `db.store` exposes the Go XDB v0.2 async surface (`define`, `plan`, `apply`, `get`, `getMany`, `list`, `put`, `putMany`, `patch`, `delete`, `deleteMany`, `link`, `unlink`, `neighbors`, `backlinks`, `walk`, `tx`, `watch`):
 
 ```ts
-const page = await db.store.list("xdb://app/posts", {
-  filter: { title: { icontains: "xdb" }, views: { gte: 100 } },
-  expand: ["author"],
-  orderBy: ["-views"],
+const page = await db.store.list("xdb://imdb/movies", {
+  filter: { title: { icontains: "in" }, rating: { gte: 8.5 } },
+  expand: ["director"],
+  orderBy: ["-votes"],
   limit: 20,
 });
 
-const byURI = await db.store.getMany(["xdb://app/posts/p-1", "xdb://app/posts/p-2"]);
-await db.store.putMany([recA, recB]); // parent-first FK ordering
+const byURI = await db.store.getMany([
+  "xdb://imdb/movies/m-matrix",
+  "xdb://imdb/movies/m-inception",
+]);
+await db.store.putMany([directorRec, movieRec]); // parent-first FK ordering
 ```
 
-## 5. Sync seamlessly with `xdb serve` or a custom backend
+## 5. Schemaless graphs with Datalog (`@xdb-dev/xdb/datalog`)
+
+For `ModeKV` collections (trivia facts, cast links, tags, and evolving graphs), `@xdb-dev/xdb/datalog` ships as a dedicated subpath export that attaches an incremental `EAV` / `AEV` / scalar-`VAE` triple index on first query and evaluates cross-schema path-template joins, `{ not }` negation, `{ or }` branches, and cycle-safe recursive `rules`:
+
+```ts
+import { createDB, createCollection } from "@xdb-dev/xdb";
+import { liveDatalog } from "@xdb-dev/xdb/datalog";
+
+const people = createCollection({ uri: "xdb://imdb/people" }); // ModeKV
+const films = createCollection({
+  uri: "xdb://imdb/films", // ModeKV
+  edges: {
+    cast: { target: "people", cardinality: "many" },
+    inspired: { target: "films", cardinality: "many" },
+  },
+});
+
+const db = await createDB({ collections: { people, films } });
+
+people.insert([
+  { id: "p-cillian", name: "Cillian Murphy" },
+  { id: "p-leo", name: "Leonardo DiCaprio" },
+]);
+films.insert({ id: "f-inception", title: "Inception", year: 2010, genre: "sci-fi" });
+await films.link("f-inception", "cast", "xdb://imdb/people/p-cillian");
+await films.link("f-inception", "cast", "xdb://imdb/people/p-leo");
+
+const costars = liveDatalog(db.store, {
+  find: ["?costarName", "?filmTitle"],
+  where: [
+    ["?cillian", "name", "Cillian Murphy"],
+    ["xdb://imdb/films/?f", "cast", "?cillian"],
+    ["xdb://imdb/films/?f", "cast", "?other"],
+    ["xdb://imdb/films/?f", "title", "?filmTitle"],
+    ["?other", "name", "?costarName"],
+    { not: [["?other", "name", "Cillian Murphy"]] },
+  ],
+  select: (b) => ({
+    costar: String(b["?costarName"]),
+    film: String(b["?filmTitle"]),
+  }),
+});
+```
+
+In React, subscribe with `useDatalogQuery` from `@xdb-dev/xdb/react`. Try this live in the [Live Playground (IMDb)](./examples.mdx).
+
+## 6. Sync seamlessly with `xdb serve` or a custom backend
 
 Start the built-in HTTP + SSE sync daemon from the `xdb` CLI:
 
@@ -145,7 +205,7 @@ Start the built-in HTTP + SSE sync daemon from the `xdb` CLI:
 xdb serve --store ./data --addr 127.0.0.1:7777
 ```
 
-Connect `xdb.js` with `xdbDaemonAdapter` (the default sync backend). Local mutations push automatically over `POST /v1/events`, initial state pulls from `GET /v1/events`, and live remote changes stream over SSE `GET /v1/watch` without echo loops:
+Connect `xdb.js` with `xdbDaemonAdapter` (the default sync backend). Local mutations push automatically over `POST /v1/events`, initial state pulls from `GET /v1/events`, and live remote changes stream over SSE `GET /v1/watch` while deduplicating echoed local transactions:
 
 ```ts
 import { createDB } from "@xdb-dev/xdb";
@@ -153,11 +213,11 @@ import { idb } from "@xdb-dev/xdb/idb";
 import { xdbDaemonAdapter } from "@xdb-dev/xdb/sync";
 
 const db = await createDB({
-  driver: idb("myapp"),
-  collections: { users, posts },
+  driver: idb("xdb-imdb"),
+  collections: { directors, movies },
   sync: {
     adapter: xdbDaemonAdapter({ url: "http://127.0.0.1:7777" }),
-    scopes: ["xdb://app"],
+    scopes: ["xdb://imdb"],
   },
 });
 ```

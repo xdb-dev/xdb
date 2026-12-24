@@ -287,16 +287,16 @@ html[data-xdb-surface="go"] [data-pane="cli"] {
   display: none !important;
 }
 
-/* ---------- Stripe-style two-column reference layout ---------- */
-body:has(.ref-section) {
+/* ---------- Stripe-style two-column reference & workbench layout ---------- */
+body:has(.ref-section, .xdb-wb) {
   --sl-content-width: 74rem;
 }
 
 @media (min-width: 72rem) {
-  body:has(.ref-section) .right-sidebar-container {
+  body:has(.ref-section, .xdb-wb) .right-sidebar-container {
     display: none;
   }
-  :root[data-has-sidebar][data-has-toc] body:has(.ref-section) .main-pane {
+  :root[data-has-sidebar][data-has-toc] body:has(.ref-section, .xdb-wb) .main-pane {
     width: 100%;
     --sl-content-margin-inline: auto;
   }

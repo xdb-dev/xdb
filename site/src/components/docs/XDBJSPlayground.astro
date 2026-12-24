@@ -1,0 +1,2137 @@
+---
+// Full-width two-pane IMDb workbench running @xdb-dev/xdb, @xdb-dev/xdb/idb,
+// and @xdb-dev/xdb/datalog (/xdb-playground.js) directly in the browser.
+---
+
+<div class="xdb-wb not-content" id="xdb-workbench">
+  <!-- Top control bar: scenario tabs on left, storage & reset on right -->
+  <div class="wb-topbar">
+    <div class="wb-scenarios" role="tablist" aria-label="Playground mode">
+      <button
+        type="button"
+        role="tab"
+        id="tab-strict"
+        aria-selected="true"
+        aria-controls="pane-strict"
+        class="wb-mode-tab active"
+        data-mode="strict"
+      >
+        Typed Tables &amp; Joins
+      </button>
+      <button
+        type="button"
+        role="tab"
+        id="tab-kv"
+        aria-selected="false"
+        aria-controls="pane-kv"
+        class="wb-mode-tab"
+        data-mode="kv"
+      >
+        Cast Graph &amp; Datalog
+      </button>
+    </div>
+
+    <div class="wb-topbar-right">
+      <div class="wb-seg" role="group" aria-label="Storage driver">
+        <button type="button" class="active" data-drv="memory">Memory</button>
+        <button type="button" data-drv="idb">IndexedDB</button>
+      </div>
+      <button type="button" class="wb-btn ghost" id="wb-reset">Reset data</button>
+    </div>
+  </div>
+
+  <!-- Dismissible status banner for FK rollback & driver transitions -->
+  <div class="wb-banner" id="wb-banner" role="status" hidden>
+    <span id="wb-banner-text"></span>
+    <button type="button" class="wb-banner-close" id="wb-banner-close" aria-label="Dismiss notification">×</button>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- SCENARIO 1: ModeStrict — Movies & Directors + Live Join / JSON Filter -->
+  <!-- ===================================================================== -->
+  <div class="wb-split" id="pane-strict" role="tabpanel" aria-labelledby="tab-strict">
+    <!-- Left: Interactive Movies Table -->
+    <section class="wb-data-card" aria-label="Movies table">
+      <header class="wb-card-head">
+        <div>
+          <h3>Movies</h3>
+          <p class="wb-sub"><code>xdb://imdb/movies</code> · foreign key <code>director → directors</code></p>
+        </div>
+        <span class="wb-stat" id="stat-strict">5 movies · 4 directors</span>
+      </header>
+
+      <div class="wb-table-scroll">
+        <table class="wb-table">
+          <thead>
+            <tr>
+              <th>Movie</th>
+              <th>Director</th>
+              <th class="num">Rating</th>
+              <th class="num">Votes</th>
+              <th class="act"><span class="sr-only">Actions</span></th>
+            </tr>
+          </thead>
+          <tbody id="wb-movies-tbody"></tbody>
+        </table>
+      </div>
+
+      <form class="wb-add-bar" id="wb-add-movie">
+        <div class="wb-field grow">
+          <label for="in-movie-title">Title</label>
+          <input id="in-movie-title" name="title" type="text" placeholder="Arrival" required />
+        </div>
+        <div class="wb-field year">
+          <label for="in-movie-year">Year</label>
+          <input id="in-movie-year" name="year" type="number" min="1900" max="2035" value="2016" required />
+        </div>
+        <div class="wb-field dir">
+          <label for="in-movie-dir">Director (FK)</label>
+          <select id="in-movie-dir" name="director">
+            <option value="d-villeneuve">Denis Villeneuve</option>
+            <option value="d-nolan">Christopher Nolan</option>
+            <option value="d-wachowski">Lana Wachowski</option>
+            <option value="d-bong">Bong Joon-ho</option>
+            <option value="d-kubrick">Stanley Kubrick (invalid FK)</option>
+          </select>
+        </div>
+        <button type="submit" class="wb-btn primary">Add movie</button>
+      </form>
+    </section>
+
+    <!-- Right: Dark Live Query Inspector -->
+    <section class="wb-query-card" aria-label="Strict query inspector">
+      <header class="wb-qhead">
+        <div class="wb-qtabs" role="tablist" aria-label="Strict query type">
+          <button type="button" role="tab" aria-selected="true" class="wb-qtab active" data-sq="join">
+            Live Join
+          </button>
+          <button type="button" role="tab" aria-selected="false" class="wb-qtab" data-sq="filter">
+            JSON Filter &amp; Expand
+          </button>
+        </div>
+        <div class="wb-view-switch" role="group" aria-label="Result format">
+          <button type="button" class="active" data-sview="table">Table</button>
+          <button type="button" data-sview="json">JSON</button>
+        </div>
+      </header>
+
+      <!-- Sub-pane A: db.live() fluent join + footprint isolation -->
+      <div id="sq-pane-join" class="wb-qbody">
+        <div class="wb-qcontrols">
+          <input
+            type="search"
+            id="q-title-search"
+            class="wb-dark-input"
+            placeholder="Search title (icontains)…"
+            aria-label="Filter movies by title"
+          />
+          <div class="wb-dark-seg" role="group" aria-label="Minimum votes">
+            <button type="button" data-minv="0">All</button>
+            <button type="button" class="active" data-minv="1000">1,000+ votes</button>
+            <button type="button" data-minv="2200">2,200+ votes</button>
+          </div>
+        </div>
+
+        <div class="wb-footprint-bar" title="Field-level reactivity: clicking +100 votes updates movies#votes, leaving the titles-only query untouched">
+          <span>Chart query runs: <strong id="cnt-chart">1</strong></span>
+          <span class="wb-dot">·</span>
+          <span>Titles-only query runs: <strong id="cnt-titles">1</strong> <em>(reads <code>title</code> only)</em></span>
+        </div>
+
+        <div class="wb-results" id="out-strict-join"></div>
+
+        <details class="wb-code-drawer">
+          <summary>View <code>db.live()</code> TypeScript query</summary>
+          <pre id="code-strict-join"></pre>
+        </details>
+      </div>
+
+      <!-- Sub-pane B: store.list() JSON 3VL filter + expand -->
+      <div id="sq-pane-filter" class="wb-qbody" hidden>
+        <div class="wb-qpresets">
+          <button type="button" class="wb-dark-chip active" data-fpreset='{"rating":{"gte":8.7}}'>Rating ≥ 8.7</button>
+          <button type="button" class="wb-dark-chip" data-fpreset='{"$or":[{"year":{"gte":2019}},{"director":"d-nolan"}]}'>2019+ or Nolan</button>
+          <button type="button" class="wb-dark-chip" data-fpreset='{"tagline":{"is_null":true}}'>Null tagline (3VL)</button>
+        </div>
+
+        <div class="wb-editor-wrap">
+          <label for="in-json-filter" class="wb-editor-lbl">
+            <span><code>store.list("xdb://imdb/movies", &#123; expand: ["director"], filter &#125;)</code></span>
+          </label>
+          <input id="in-json-filter" type="text" class="wb-dark-input mono" spellcheck="false" />
+        </div>
+
+        <div class="wb-results" id="out-strict-filter"></div>
+      </div>
+    </section>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- SCENARIO 2: ModeKV — Cast & Influence Graph + Reactive Datalog        -->
+  <!-- ===================================================================== -->
+  <div class="wb-split" id="pane-kv" role="tabpanel" aria-labelledby="tab-kv" hidden>
+    <!-- Left: Interactive Films, Cast & Influence Graph -->
+    <section class="wb-data-card" aria-label="Films and cast graph">
+      <header class="wb-card-head">
+        <div>
+          <h3>Films, Cast &amp; Influence</h3>
+          <p class="wb-sub"><code>xdb://imdb/films</code> · <code>people</code> · schemaless KV + graph edges</p>
+        </div>
+        <span class="wb-stat" id="stat-kv">0 triples</span>
+      </header>
+
+      <div class="wb-film-list" id="wb-films-list"></div>
+    </section>
+
+    <!-- Right: Dark Datalog Query Inspector -->
+    <section class="wb-query-card" aria-label="Datalog query inspector">
+      <header class="wb-qhead">
+        <div class="wb-qtabs" role="tablist" aria-label="Datalog preset">
+          <button type="button" role="tab" aria-selected="true" class="wb-qtab active" data-dq="keanu">
+            Filmography
+          </button>
+          <button type="button" role="tab" aria-selected="false" class="wb-qtab" data-dq="costars">
+            Co-Stars
+          </button>
+          <button type="button" role="tab" aria-selected="false" class="wb-qtab" data-dq="scifi">
+            Sci-Fi
+          </button>
+          <button type="button" role="tab" aria-selected="false" class="wb-qtab" data-dq="influence">
+            Influence
+          </button>
+        </div>
+        <div class="wb-view-switch" role="group" aria-label="Datalog result format">
+          <button type="button" class="active" data-dview="table">Table</button>
+          <button type="button" data-dview="json">JSON</button>
+        </div>
+      </header>
+
+      <div class="wb-qbody">
+        <div class="wb-qdesc" id="dq-desc"></div>
+
+        <div class="wb-qcontrols" id="dq-origin-bar" hidden>
+          <label for="in-influence-origin" class="wb-dark-lbl">Origin film</label>
+          <select id="in-influence-origin" class="wb-dark-select"></select>
+        </div>
+
+        <div class="wb-results" id="out-datalog"></div>
+
+        <div class="wb-editor-wrap">
+          <label for="in-datalog-json" class="wb-editor-lbl">
+            <span>Editable <code>liveDatalog(store, query)</code></span>
+          </label>
+          <textarea id="in-datalog-json" class="wb-dark-textarea" rows="8" spellcheck="false"></textarea>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <!-- Quiet collapsible Watch Event footer -->
+  <details class="wb-watch-drawer" id="wb-watch-drawer">
+    <summary class="wb-watch-summary">
+      <span class="wb-watch-left">
+        <span class="wb-pulse" aria-hidden="true"></span>
+        <code>store.watch("xdb://imdb")</code>
+        <span class="wb-watch-latest" id="wb-watch-latest">Ready — mutate any record above to stream events</span>
+      </span>
+      <span class="wb-watch-count">Events (<span id="wb-watch-count">0</span>)</span>
+    </summary>
+    <div class="wb-watch-body">
+      <div class="wb-watch-toolbar">
+        <span>Cursor-ordered committed mutations</span>
+        <button type="button" class="wb-btn ghost sm" id="wb-clear-events">Clear log</button>
+      </div>
+      <pre class="wb-watch-log" id="wb-watch-log"></pre>
+    </div>
+  </details>
+</div>
+
+<script type="module" is:inline>
+  import {
+    createDB,
+    createCollection,
+    memory,
+    idb,
+    eq,
+    gte,
+    icontains,
+    and,
+    toWireRecord,
+    parseURI,
+    attachKVIndex,
+    datalog,
+    liveDatalog,
+  } from "/xdb-playground.js";
+
+  const DATALOG_QUERIES = {
+    keanu: {
+      desc: "Reverse scalar-VAE lookup: resolves \"Keanu Reeves\" → actor URI → cast edges → film attributes.",
+      columns: ["Film", "Year", "Genre"],
+      query: {
+        find: ["?title", "?year", "?genre"],
+        where: [
+          ["?actor", "name", "Keanu Reeves"],
+          ["xdb://imdb/films/?f", "cast", "?actor"],
+          ["xdb://imdb/films/?f", "title", "?title"],
+          ["xdb://imdb/films/?f", "year", "?year"],
+          ["xdb://imdb/films/?f", "genre", "?genre"],
+        ],
+      },
+    },
+    costars: {
+      desc: "Two-hop cast join with negation: finds every actor who shared a film with Cillian Murphy.",
+      columns: ["Co-Star", "Shared Film"],
+      query: {
+        find: ["?costar", "?film"],
+        where: [
+          ["?cillian", "name", "Cillian Murphy"],
+          ["xdb://imdb/films/?f", "cast", "?cillian"],
+          ["xdb://imdb/films/?f", "cast", "?other"],
+          ["xdb://imdb/films/?f", "title", "?film"],
+          ["?other", "name", "?costar"],
+          { not: [["?other", "name", "Cillian Murphy"]] },
+        ],
+      },
+    },
+    scifi: {
+      desc: "Cross-schema path-template join + { not } filter: visible sci-fi films with their director.",
+      columns: ["ID", "Film", "Director"],
+      query: {
+        find: ["?f", "?title", "?director"],
+        where: [
+          ["xdb://imdb/films/?f", "genre", "sci-fi"],
+          ["xdb://imdb/films/?f", "title", "?title"],
+          ["xdb://imdb/films/?f", "director", "?d"],
+          ["xdb://imdb/people/?d", "name", "?director"],
+          { not: [["xdb://imdb/films/?f", "hidden", true]] },
+        ],
+      },
+    },
+    influence: {
+      desc: "Cycle-safe recursive rule: follows inspired → edges to fixed point (handles The Matrix ↔ John Wick cycle).",
+      columns: ["Reached Film", "Year", "URI"],
+      buildQuery(originURI) {
+        return {
+          find: ["?title", "?year", "?dst"],
+          where: [
+            { rule: ["influenced", originURI, "?dst"] },
+            ["?dst", "title", "?title"],
+            ["?dst", "year", "?year"],
+          ],
+          rules: {
+            influenced: [
+              { head: ["?a", "?b"], where: [["?a", "inspired", "?b"]] },
+              {
+                head: ["?a", "?c"],
+                where: [["?a", "inspired", "?b"], { rule: ["influenced", "?b", "?c"] }],
+              },
+            ],
+          },
+        };
+      },
+    },
+  };
+
+  const el = (id) => document.getElementById(id);
+
+  let activeMode = "strict";
+  let strictSubTab = "join";
+  let strictView = "table";
+  let datalogPreset = "keanu";
+  let datalogView = "table";
+  let minVotes = 1000;
+  let driverKind = "memory";
+  let openFactFilmId = null;
+
+  let db = null;
+  let directors = null;
+  let movies = null;
+  let people = null;
+  let films = null;
+  let liveJoin = null;
+  let liveTitlesOnly = null;
+  let liveDL = null;
+  let unsubWatch = null;
+
+  let chartRuns = 0;
+  let titleRuns = 0;
+  const events = [];
+
+  const filterInput = el("in-json-filter");
+  const datalogTextarea = el("in-datalog-json");
+  filterInput.value = '{"rating":{"gte":8.7}}';
+
+  function showBanner(text, isError = false) {
+    const banner = el("wb-banner");
+    el("wb-banner-text").textContent = text;
+    banner.className = isError ? "wb-banner err" : "wb-banner ok";
+    banner.hidden = false;
+    clearTimeout(showBanner._timer);
+    showBanner._timer = setTimeout(() => {
+      banner.hidden = true;
+    }, 5500);
+  }
+
+  el("wb-banner-close").addEventListener("click", () => {
+    el("wb-banner").hidden = true;
+  });
+
+  function escapeHtml(val) {
+    return String(val ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  async function boot(resetIDB = false) {
+    if (liveJoin) liveJoin.dispose();
+    if (liveTitlesOnly) liveTitlesOnly.dispose();
+    if (liveDL) liveDL.dispose();
+    if (unsubWatch) unsubWatch();
+    if (db) await db.close();
+
+    liveJoin = null;
+    liveTitlesOnly = null;
+    liveDL = null;
+
+    if (resetIDB && driverKind === "idb" && typeof indexedDB !== "undefined") {
+      await new Promise((resolve) => {
+        const req = indexedDB.deleteDatabase("xdb-imdb");
+        req.onsuccess = req.onerror = req.onblocked = () => resolve();
+      });
+    }
+
+    chartRuns = 0;
+    titleRuns = 0;
+
+    directors = createCollection({
+      uri: "xdb://imdb/directors",
+      fields: {
+        name: { type: "string", required: true },
+        country: { type: "string" },
+      },
+    });
+
+    movies = createCollection({
+      uri: "xdb://imdb/movies",
+      fields: {
+        title: { type: "string", required: true },
+        year: { type: "int", required: true },
+        rating: { type: "float", default: 8.0 },
+        votes: { type: "int", default: 100 },
+        tagline: { type: "string" },
+      },
+      edges: {
+        director: { target: "directors", cardinality: "single", required: true },
+      },
+    });
+
+    people = createCollection({ uri: "xdb://imdb/people", mode: "kv" });
+    films = createCollection({
+      uri: "xdb://imdb/films",
+      mode: "kv",
+      edges: {
+        cast: { target: "people", cardinality: "many" },
+        inspired: { target: "films", cardinality: "many" },
+      },
+    });
+
+    const driver = driverKind === "idb" ? idb("xdb-imdb") : memory();
+    db = await createDB({ driver, collections: { directors, movies, people, films } });
+
+    if (directors.size === 0 && movies.size === 0 && films.size === 0) {
+      await seedIMDb();
+    }
+
+    // Attach watch listener after seed so the counter reflects user interactions cleanly
+    unsubWatch = db.watch("xdb://imdb", (ev) => {
+      const summary = `#${ev.cursor} ${ev.op.toUpperCase()} ${ev.uri.toString()}${ev.version ? ` (v${ev.version})` : ""}`;
+      const detail = ev.data ? `${summary} ${JSON.stringify(ev.data)}` : summary;
+      events.unshift(detail);
+      if (events.length > 40) events.length = 40;
+      el("wb-watch-latest").textContent = summary;
+      el("wb-watch-count").textContent = String(events.length);
+      el("wb-watch-log").textContent = events.join("\n");
+    });
+
+    populateInfluenceSelect();
+    loadDatalogPreset(datalogPreset);
+    bindStrictLiveQueries();
+    renderAll();
+  }
+
+  async function seedIMDb() {
+    await directors.insert([
+      { id: "d-nolan", name: "Christopher Nolan", country: "UK" },
+      { id: "d-villeneuve", name: "Denis Villeneuve", country: "CA" },
+      { id: "d-wachowski", name: "Lana Wachowski", country: "US" },
+      { id: "d-bong", name: "Bong Joon-ho", country: "KR" },
+    ]).isPersisted.promise;
+
+    await movies.insert([
+      { id: "m-inception", title: "Inception", year: 2010, director: "d-nolan", rating: 8.8, votes: 2500, tagline: "Your mind is the scene of the crime." },
+      { id: "m-interstellar", title: "Interstellar", year: 2014, director: "d-nolan", rating: 8.7, votes: 2200, tagline: "Mankind was born on Earth." },
+      { id: "m-matrix", title: "The Matrix", year: 1999, director: "d-wachowski", rating: 8.7, votes: 2100, tagline: "Welcome to the Real World." },
+      { id: "m-parasite", title: "Parasite", year: 2019, director: "d-bong", rating: 8.5, votes: 1050 },
+      { id: "m-dune2", title: "Dune: Part Two", year: 2024, director: "d-villeneuve", rating: 8.5, votes: 900 },
+    ]).isPersisted.promise;
+
+    await people.insert([
+      { id: "p-keanu", name: "Keanu Reeves" },
+      { id: "p-carrie", name: "Carrie-Anne Moss" },
+      { id: "p-leo", name: "Leonardo DiCaprio" },
+      { id: "p-cillian", name: "Cillian Murphy" },
+      { id: "p-timothee", name: "Timothée Chalamet" },
+      { id: "p-zendaya", name: "Zendaya" },
+      { id: "p-nolan", name: "Christopher Nolan" },
+      { id: "p-wachowski", name: "Lana Wachowski" },
+      { id: "p-villeneuve", name: "Denis Villeneuve" },
+    ]).isPersisted.promise;
+
+    await films.insert([
+      { id: "f-matrix", title: "The Matrix", year: 1999, genre: "sci-fi", director: "p-wachowski", oscars: 4 },
+      { id: "f-inception", title: "Inception", year: 2010, genre: "sci-fi", director: "p-nolan", oscars: 4 },
+      { id: "f-johnwick", title: "John Wick", year: 2014, genre: "action", franchise: "Chapter 1" },
+      { id: "f-oppenheimer", title: "Oppenheimer", year: 2023, genre: "biography", director: "p-nolan", oscars: 7 },
+      { id: "f-dune2", title: "Dune: Part Two", year: 2024, genre: "sci-fi", director: "p-villeneuve", hidden: true },
+    ]).isPersisted.promise;
+
+    await films.link("f-matrix", "cast", "xdb://imdb/people/p-keanu");
+    await films.link("f-matrix", "cast", "xdb://imdb/people/p-carrie");
+    await films.link("f-johnwick", "cast", "xdb://imdb/people/p-keanu");
+    await films.link("f-inception", "cast", "xdb://imdb/people/p-leo");
+    await films.link("f-inception", "cast", "xdb://imdb/people/p-cillian");
+    await films.link("f-oppenheimer", "cast", "xdb://imdb/people/p-cillian");
+    await films.link("f-dune2", "cast", "xdb://imdb/people/p-timothee");
+    await films.link("f-dune2", "cast", "xdb://imdb/people/p-zendaya");
+
+    await films.link("f-matrix", "inspired", "xdb://imdb/films/f-inception");
+    await films.link("f-inception", "inspired", "xdb://imdb/films/f-dune2");
+    await films.link("f-matrix", "inspired", "xdb://imdb/films/f-johnwick");
+    await films.link("f-johnwick", "inspired", "xdb://imdb/films/f-matrix");
+  }
+
+  // ---- Result Table / JSON Renderer ----
+  function renderResultBox(container, rows, columns, asJSON, rawPayload) {
+    if (asJSON) {
+      container.innerHTML = `<pre class="wb-json-out">${escapeHtml(JSON.stringify(rawPayload ?? rows, null, 2))}</pre>`;
+      return;
+    }
+    if (!rows || rows.length === 0) {
+      container.innerHTML = `<div class="wb-empty">0 matching rows — adjust the filter or mutate a record on the left.</div>`;
+      return;
+    }
+    const headHtml = columns.map((c) => `<th>${escapeHtml(c.label)}</th>`).join("");
+    const bodyHtml = rows
+      .map(
+        (r) =>
+          `<tr>${columns
+            .map((c) => `<td class="${c.num ? "num" : ""}">${escapeHtml(c.get(r))}</td>`)
+            .join("")}</tr>`,
+      )
+      .join("");
+    container.innerHTML = `
+      <table class="wb-rtable">
+        <thead><tr>${headHtml}</tr></thead>
+        <tbody>${bodyHtml}</tbody>
+      </table>`;
+  }
+
+  // ---- Scenario 1: Strict Live Queries & Table ----
+  function bindStrictLiveQueries() {
+    if (liveJoin) liveJoin.dispose();
+    const search = el("q-title-search").value.trim();
+
+    liveJoin = db.live((q) => {
+      chartRuns += 1;
+      return q
+        .from({ movie: movies })
+        .innerJoin({ dir: directors }, ({ movie, dir }) => eq(movie.director, dir.id))
+        .where(({ movie }) =>
+          search
+            ? and(gte(movie.votes, minVotes), icontains(movie.title, search))
+            : gte(movie.votes, minVotes),
+        )
+        .select(({ movie, dir }) => ({
+          title: movie.title,
+          year: movie.year,
+          director: dir.name,
+          rating: movie.rating,
+          votes: movie.votes,
+        }))
+        .orderBy(({ movie }) => movie.votes, "desc");
+    });
+
+    if (!liveTitlesOnly) {
+      liveTitlesOnly = db.live((q) => {
+        titleRuns += 1;
+        return q.from({ movie: movies }).select(({ movie }) => ({ id: movie.id, title: movie.title }));
+      });
+      liveTitlesOnly.subscribe(() => renderStrictStats());
+    }
+
+    liveJoin.subscribe(() => {
+      renderStrictJoinResult();
+      renderStrictStats();
+    });
+
+    const whereSnippet = search
+      ? `and(gte(movie.votes, ${minVotes}), icontains(movie.title, ${JSON.stringify(search)}))`
+      : `gte(movie.votes, ${minVotes})`;
+    el("code-strict-join").textContent = `db.live((q) =>
+  q.from({ movie: movies })
+   .innerJoin({ dir: directors }, ({ movie, dir }) => eq(movie.director, dir.id))
+   .where(({ movie }) => ${whereSnippet})
+   .select(({ movie, dir }) => ({
+     title: movie.title, year: movie.year,
+     director: dir.name, rating: movie.rating, votes: movie.votes,
+   }))
+   .orderBy(({ movie }) => movie.votes, "desc")
+)`;
+
+    renderStrictJoinResult();
+    renderStrictStats();
+  }
+
+  function renderStrictJoinResult() {
+    const rows = liveJoin ? liveJoin.value : [];
+    renderResultBox(
+      el("out-strict-join"),
+      rows,
+      [
+        { label: "Movie", get: (r) => `${r.title} (${r.year})` },
+        { label: "Director", get: (r) => r.director },
+        { label: "Rating", num: true, get: (r) => Number(r.rating).toFixed(1) },
+        { label: "Votes", num: true, get: (r) => Number(r.votes).toLocaleString() },
+      ],
+      strictView === "json",
+      rows,
+    );
+  }
+
+  async function renderStrictFilterResult() {
+    const container = el("out-strict-filter");
+    try {
+      const raw = filterInput.value.trim();
+      const page = await db.store.list("xdb://imdb/movies", {
+        filter: raw || undefined,
+        expand: ["director"],
+        orderBy: ["-rating", "-votes"],
+      });
+      const wireItems = page.items.map((r) => toWireRecord(r));
+      renderResultBox(
+        container,
+        wireItems,
+        [
+          { label: "Movie", get: (r) => `${r.title} (${r.year})` },
+          {
+            label: "Expanded Director",
+            get: (r) =>
+              r.director && typeof r.director === "object"
+                ? `${r.director.name} (${r.director.country})`
+                : String(r.director ?? ""),
+          },
+          { label: "Rating", num: true, get: (r) => Number(r.rating ?? 0).toFixed(1) },
+          { label: "Tagline", get: (r) => r.tagline ?? "null" },
+        ],
+        strictView === "json",
+        { total: page.total, items: wireItems },
+      );
+    } catch (err) {
+      container.innerHTML = `<div class="wb-err-box">Filter syntax error: ${escapeHtml(err.message)}</div>`;
+    }
+  }
+
+  function renderMoviesTable() {
+    const dirMap = directors.state;
+    const sorted = movies.toArray().sort((a, b) => (b.votes ?? 0) - (a.votes ?? 0));
+    el("wb-movies-tbody").innerHTML = sorted
+      .map((m) => {
+        const dirName = dirMap.get(m.director)?.name ?? m.director;
+        const isCut = m.title.endsWith(" (Director's Cut)");
+        return `
+        <tr>
+          <td>
+            <div class="wb-movie-cell">
+              <strong>${escapeHtml(m.title)}</strong>
+              <span class="wb-year">${escapeHtml(m.year)}</span>
+            </div>
+          </td>
+          <td>${escapeHtml(dirName)}</td>
+          <td class="num">${Number(m.rating ?? 0).toFixed(1)}</td>
+          <td class="num">${Number(m.votes ?? 0).toLocaleString()}</td>
+          <td class="act">
+            <div class="wb-row-acts">
+              <button type="button" class="wb-mini-btn accent" data-mact="vote" data-id="${escapeHtml(m.id)}" title="Increment votes (+100)">+100</button>
+              <button type="button" class="wb-mini-btn" data-mact="cut" data-id="${escapeHtml(m.id)}">${isCut ? "Original" : "Rename"}</button>
+              <button type="button" class="wb-mini-btn quiet" data-mact="del" data-id="${escapeHtml(m.id)}" aria-label="Delete ${escapeHtml(m.title)}">×</button>
+            </div>
+          </td>
+        </tr>`;
+      })
+      .join("");
+  }
+
+  function renderStrictStats() {
+    el("cnt-chart").textContent = String(chartRuns);
+    el("cnt-titles").textContent = String(titleRuns);
+    el("stat-strict").textContent = `${movies.size} movies · ${directors.size} directors`;
+  }
+
+  // ---- Scenario 2: KV Films, Cast & Datalog ----
+  function populateInfluenceSelect() {
+    const sel = el("in-influence-origin");
+    const prev = sel.value;
+    const sorted = films.toArray().sort((a, b) => Number(a.year ?? 0) - Number(b.year ?? 0));
+    sel.innerHTML = sorted
+      .map((f) => `<option value="xdb://imdb/films/${escapeHtml(f.id)}">${escapeHtml(f.title)} (${escapeHtml(f.year)})</option>`)
+      .join("");
+    if (prev && sorted.some((f) => `xdb://imdb/films/${f.id}` === prev)) {
+      sel.value = prev;
+    }
+  }
+
+  function loadDatalogPreset(key) {
+    datalogPreset = key;
+    const def = DATALOG_QUERIES[key];
+    el("dq-desc").textContent = def.desc;
+    el("dq-origin-bar").hidden = key !== "influence";
+    const q = key === "influence" ? def.buildQuery(el("in-influence-origin").value || "xdb://imdb/films/f-matrix") : def.query;
+    datalogTextarea.value = JSON.stringify(q, null, 2);
+    bindLiveDatalog();
+  }
+
+  function bindLiveDatalog() {
+    if (liveDL) {
+      liveDL.dispose();
+      liveDL = null;
+    }
+    const container = el("out-datalog");
+    try {
+      const parsed = JSON.parse(datalogTextarea.value);
+      const renderRows = (tuples) => {
+        const findVars = Array.isArray(parsed.find) ? parsed.find : [];
+        const presetCols = DATALOG_QUERIES[datalogPreset]?.columns;
+        const cols = findVars.map((v, idx) => ({
+          label: presetCols && presetCols.length === findVars.length ? presetCols[idx] : v,
+          get: (row) => (Array.isArray(row) ? row[idx] : row[v]),
+        }));
+        renderResultBox(container, tuples, cols, datalogView === "json", tuples);
+      };
+
+      if (parsed.rules) {
+        // Re-evaluate recursive rule query whenever KV index updates
+        const tuples = datalog(db.store, parsed);
+        renderRows(tuples);
+      } else {
+        liveDL = liveDatalog(db.store, parsed);
+        liveDL.subscribe(() => renderRows(liveDL.value));
+        renderRows(liveDL.value);
+      }
+    } catch (err) {
+      container.innerHTML = `<div class="wb-err-box">Datalog JSON error: ${escapeHtml(err.message)}</div>`;
+    }
+  }
+
+  function renderFilmsGraph() {
+    const kvIdx = attachKVIndex(db.store);
+    el("stat-kv").textContent = `${kvIdx.factCount} triples · ${kvIdx.vae.size} scalar VAE`;
+
+    const peopleList = people.toArray().sort((a, b) => String(a.name).localeCompare(String(b.name)));
+    const peopleMap = people.state;
+    const sortedFilms = films.toArray().sort((a, b) => Number(a.year ?? 0) - Number(b.year ?? 0));
+    const genres = ["sci-fi", "action", "biography", "thriller"];
+
+    el("wb-films-list").innerHTML = sortedFilms
+      .map((f) => {
+        const srcURI = parseURI(`xdb://imdb/films/${f.id}`);
+        const castLinks = db.store.cache.neighbors(srcURI, "cast");
+        const castIds = new Set(castLinks.map((l) => l.dst.id));
+        const availableActors = peopleList.filter((p) => !castIds.has(p.id));
+
+        const inspiredLinks = db.store.cache.neighbors(srcURI, "inspired");
+        const inspiredIds = new Set(inspiredLinks.map((l) => l.dst.id));
+        const availableTargets = sortedFilms.filter((other) => other.id !== f.id && !inspiredIds.has(other.id));
+
+        const extraFacts = Object.keys(f).filter(
+          (k) => !["id", "_uri", "_version", "_updated", "title", "year", "genre", "director", "hidden"].includes(k),
+        );
+
+        const castChips = castLinks
+          .map((l) => {
+            const name = peopleMap.get(l.dst.id)?.name ?? l.dst.id;
+            return `<span class="wb-pill actor">${escapeHtml(name)}<button type="button" data-kact="uncast" data-film="${escapeHtml(f.id)}" data-actor="${escapeHtml(l.dst.id)}" aria-label="Remove ${escapeHtml(name)}">×</button></span>`;
+          })
+          .join("");
+
+        const actorAdder = availableActors.length
+          ? `<select class="wb-inline-add" data-kact="add-cast" data-film="${escapeHtml(f.id)}" aria-label="Add actor to ${escapeHtml(f.title)}">
+               <option value="">+ Actor</option>
+               ${availableActors.map((p) => `<option value="${escapeHtml(p.id)}">${escapeHtml(p.name)}</option>`).join("")}
+             </select>`
+          : "";
+
+        const inspiredChips = inspiredLinks
+          .map((l) => {
+            const t = films.get(l.dst.id)?.title ?? l.dst.id;
+            return `<span class="wb-pill edge">${escapeHtml(t)}<button type="button" data-kact="uninspire" data-film="${escapeHtml(f.id)}" data-dst="${escapeHtml(l.dst.id)}" aria-label="Unlink ${escapeHtml(t)}">×</button></span>`;
+          })
+          .join("");
+
+        const inspireAdder = availableTargets.length
+          ? `<select class="wb-inline-add" data-kact="add-inspire" data-film="${escapeHtml(f.id)}" aria-label="Link inspired film from ${escapeHtml(f.title)}">
+               <option value="">+ Film</option>
+               ${availableTargets.map((o) => `<option value="${escapeHtml(o.id)}">${escapeHtml(o.title)}</option>`).join("")}
+             </select>`
+          : "";
+
+        const factChips = extraFacts
+          .map(
+            (k) =>
+              `<span class="wb-pill fact"><b>${escapeHtml(k)}:</b> ${escapeHtml(String(f[k]))}<button type="button" data-kact="del-fact" data-film="${escapeHtml(f.id)}" data-key="${escapeHtml(k)}" aria-label="Remove ${escapeHtml(k)}">×</button></span>`,
+          )
+          .join("");
+
+        const factForm =
+          openFactFilmId === f.id
+            ? `<form class="wb-fact-form" data-film="${escapeHtml(f.id)}">
+                 <input type="text" name="k" placeholder="key (e.g. award)" aria-label="Fact key" required />
+                 <input type="text" name="v" placeholder="value (e.g. Best Picture)" aria-label="Fact value" required />
+                 <button type="submit" class="wb-mini-btn accent">Save</button>
+                 <button type="button" class="wb-mini-btn quiet" data-kact="close-fact">Cancel</button>
+               </form>`
+            : `<button type="button" class="wb-inline-btn" data-kact="open-fact" data-film="${escapeHtml(f.id)}">+ Fact</button>`;
+
+        return `
+        <article class="wb-film-row ${f.hidden ? "is-hidden" : ""}">
+          <div class="wb-film-top">
+            <div class="wb-film-title">
+              <strong>${escapeHtml(f.title)}</strong>
+              <span class="wb-year">${escapeHtml(f.year)}</span>
+              ${f.hidden ? `<span class="wb-muted-tag">hidden</span>` : ""}
+            </div>
+            <div class="wb-film-controls">
+              <select class="wb-genre-select" data-kact="genre" data-film="${escapeHtml(f.id)}" aria-label="Genre for ${escapeHtml(f.title)}">
+                ${genres.map((g) => `<option value="${g}" ${f.genre === g ? "selected" : ""}>${g}</option>`).join("")}
+              </select>
+              <button type="button" class="wb-mini-btn" data-kact="toggle-hide" data-film="${escapeHtml(f.id)}">
+                ${f.hidden ? "Show" : "Hide"}
+              </button>
+            </div>
+          </div>
+
+          <div class="wb-chip-line">
+            <span class="wb-line-lbl">Cast</span>
+            <div class="wb-chip-wrap">${castChips}${actorAdder}</div>
+          </div>
+
+          <div class="wb-chip-line">
+            <span class="wb-line-lbl">Inspired</span>
+            <div class="wb-chip-wrap">${inspiredChips}${inspireAdder}</div>
+          </div>
+
+          <div class="wb-chip-line">
+            <span class="wb-line-lbl">Facts</span>
+            <div class="wb-chip-wrap">${factChips}${factForm}</div>
+          </div>
+        </article>`;
+      })
+      .join("");
+  }
+
+  function renderAll() {
+    renderMoviesTable();
+    renderStrictStats();
+    renderStrictJoinResult();
+    renderStrictFilterResult();
+    renderFilmsGraph();
+    bindLiveDatalog();
+    el("wb-watch-log").textContent = events.join("\n") || "(no mutations recorded yet)";
+  }
+
+  // ---- Top-level UI Listeners ----
+  document.querySelectorAll(".wb-mode-tab").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      activeMode = btn.getAttribute("data-mode");
+      document.querySelectorAll(".wb-mode-tab").forEach((b) => {
+        const on = b === btn;
+        b.classList.toggle("active", on);
+        b.setAttribute("aria-selected", String(on));
+      });
+      el("pane-strict").hidden = activeMode !== "strict";
+      el("pane-kv").hidden = activeMode !== "kv";
+    });
+  });
+
+  document.querySelectorAll("[data-drv]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      driverKind = btn.getAttribute("data-drv");
+      document.querySelectorAll("[data-drv]").forEach((b) => b.classList.toggle("active", b === btn));
+      await boot(false);
+      showBanner(
+        driverKind === "idb"
+          ? "Switched to IndexedDB (xdb-imdb). Changes now survive browser reloads."
+          : "Switched to ephemeral in-memory driver.",
+      );
+    });
+  });
+
+  el("wb-reset").addEventListener("click", async () => {
+    events.length = 0;
+    el("wb-watch-count").textContent = "0";
+    el("wb-watch-latest").textContent = "Reset IMDb catalog to seed records";
+    await boot(true);
+    showBanner("Reset movies, cast edges, and KV facts to seed state.");
+  });
+
+  el("wb-clear-events").addEventListener("click", () => {
+    events.length = 0;
+    el("wb-watch-count").textContent = "0";
+    el("wb-watch-latest").textContent = "Log cleared";
+    el("wb-watch-log").textContent = "(cleared)";
+  });
+
+  // ---- Scenario 1 Listeners ----
+  document.querySelectorAll("[data-sq]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      strictSubTab = btn.getAttribute("data-sq");
+      document.querySelectorAll("[data-sq]").forEach((b) => {
+        const on = b === btn;
+        b.classList.toggle("active", on);
+        b.setAttribute("aria-selected", String(on));
+      });
+      el("sq-pane-join").hidden = strictSubTab !== "join";
+      el("sq-pane-filter").hidden = strictSubTab !== "filter";
+    });
+  });
+
+  document.querySelectorAll("[data-sview]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      strictView = btn.getAttribute("data-sview");
+      document.querySelectorAll("[data-sview]").forEach((b) => b.classList.toggle("active", b === btn));
+      renderStrictJoinResult();
+      renderStrictFilterResult();
+    });
+  });
+
+  el("q-title-search").addEventListener("input", () => bindStrictLiveQueries());
+
+  document.querySelectorAll("[data-minv]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      minVotes = Number(btn.getAttribute("data-minv"));
+      document.querySelectorAll("[data-minv]").forEach((b) => b.classList.toggle("active", b === btn));
+      bindStrictLiveQueries();
+    });
+  });
+
+  filterInput.addEventListener("input", () => {
+    document.querySelectorAll("[data-fpreset]").forEach((b) => b.classList.remove("active"));
+    renderStrictFilterResult();
+  });
+
+  document.querySelectorAll("[data-fpreset]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      filterInput.value = btn.getAttribute("data-fpreset");
+      document.querySelectorAll("[data-fpreset]").forEach((b) => b.classList.toggle("active", b === btn));
+      renderStrictFilterResult();
+    });
+  });
+
+  el("wb-movies-tbody").addEventListener("click", (e) => {
+    const btn = e.target.closest("button[data-mact]");
+    if (!btn) return;
+    const id = btn.getAttribute("data-id");
+    const act = btn.getAttribute("data-mact");
+    if (act === "vote") {
+      movies.update(id, (d) => {
+        d.votes = (d.votes ?? 0) + 100;
+      });
+      renderMoviesTable();
+      renderStrictFilterResult();
+    } else if (act === "cut") {
+      const cur = movies.get(id);
+      if (!cur) return;
+      const suffix = " (Director's Cut)";
+      const next = cur.title.endsWith(suffix) ? cur.title.slice(0, -suffix.length) : cur.title + suffix;
+      movies.update(id, (d) => {
+        d.title = next;
+      });
+      renderMoviesTable();
+      renderStrictFilterResult();
+    } else if (act === "del") {
+      movies.delete(id);
+      renderMoviesTable();
+      renderStrictStats();
+      renderStrictFilterResult();
+    }
+  });
+
+  el("wb-add-movie").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    const title = String(fd.get("title") || "").trim();
+    const year = Number(fd.get("year") || 2024);
+    const director = String(fd.get("director") || "d-villeneuve");
+    if (!title) return;
+
+    const id = `m-${Date.now().toString(36).slice(-4)}`;
+    const tx = movies.insert({ id, title, year, director, rating: 8.6, votes: 1400 });
+    renderMoviesTable();
+    renderStrictStats();
+    try {
+      await tx.isPersisted.promise;
+      e.target.elements.title.value = "";
+      renderAll();
+      showBanner(`Added "${title}" (${year}) to xdb://imdb/movies.`);
+    } catch (err) {
+      renderAll();
+      showBanner(`Optimistic write rolled back — ${err.message}`, true);
+    }
+  });
+
+  // ---- Scenario 2 Listeners ----
+  document.querySelectorAll("[data-dq]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const key = btn.getAttribute("data-dq");
+      document.querySelectorAll("[data-dq]").forEach((b) => {
+        const on = b === btn;
+        b.classList.toggle("active", on);
+        b.setAttribute("aria-selected", String(on));
+      });
+      loadDatalogPreset(key);
+    });
+  });
+
+  document.querySelectorAll("[data-dview]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      datalogView = btn.getAttribute("data-dview");
+      document.querySelectorAll("[data-dview]").forEach((b) => b.classList.toggle("active", b === btn));
+      bindLiveDatalog();
+    });
+  });
+
+  el("in-influence-origin").addEventListener("change", () => {
+    if (datalogPreset === "influence") {
+      loadDatalogPreset("influence");
+    }
+  });
+
+  datalogTextarea.addEventListener("input", () => bindLiveDatalog());
+
+  el("wb-films-list").addEventListener("click", async (e) => {
+    const btn = e.target.closest("button[data-kact]");
+    if (!btn) return;
+    const act = btn.getAttribute("data-kact");
+    const filmId = btn.getAttribute("data-film");
+
+    if (act === "toggle-hide") {
+      films.update(filmId, (d) => {
+        if (d.hidden) delete d.hidden;
+        else d.hidden = true;
+      });
+      renderFilmsGraph();
+      bindLiveDatalog();
+    } else if (act === "uncast") {
+      const actorId = btn.getAttribute("data-actor");
+      await films.unlink(filmId, "cast", `xdb://imdb/people/${actorId}`);
+      renderFilmsGraph();
+      bindLiveDatalog();
+    } else if (act === "uninspire") {
+      const dstId = btn.getAttribute("data-dst");
+      await films.unlink(filmId, "inspired", `xdb://imdb/films/${dstId}`);
+      renderFilmsGraph();
+      bindLiveDatalog();
+    } else if (act === "del-fact") {
+      const key = btn.getAttribute("data-key");
+      films.update(filmId, (d) => {
+        delete d[key];
+      });
+      renderFilmsGraph();
+      bindLiveDatalog();
+    } else if (act === "open-fact") {
+      openFactFilmId = filmId;
+      renderFilmsGraph();
+      const input = el("wb-films-list").querySelector(".wb-fact-form input[name='k']");
+      if (input) input.focus();
+    } else if (act === "close-fact") {
+      openFactFilmId = null;
+      renderFilmsGraph();
+    }
+  });
+
+  el("wb-films-list").addEventListener("change", async (e) => {
+    const sel = e.target.closest("select[data-kact]");
+    if (!sel) return;
+    const act = sel.getAttribute("data-kact");
+    const filmId = sel.getAttribute("data-film");
+    const val = sel.value;
+    if (!val) return;
+
+    if (act === "genre") {
+      films.update(filmId, (d) => {
+        d.genre = val;
+      });
+      renderFilmsGraph();
+      bindLiveDatalog();
+    } else if (act === "add-cast") {
+      await films.link(filmId, "cast", `xdb://imdb/people/${val}`);
+      renderFilmsGraph();
+      bindLiveDatalog();
+    } else if (act === "add-inspire") {
+      await films.link(filmId, "inspired", `xdb://imdb/films/${val}`);
+      renderFilmsGraph();
+      bindLiveDatalog();
+    }
+  });
+
+  el("wb-films-list").addEventListener("submit", (e) => {
+    const form = e.target.closest(".wb-fact-form");
+    if (!form) return;
+    e.preventDefault();
+    const filmId = form.getAttribute("data-film");
+    const fd = new FormData(form);
+    const k = String(fd.get("k") || "").trim();
+    const rawV = String(fd.get("v") || "").trim();
+    if (!filmId || !k) return;
+    let v = rawV;
+    if (rawV === "true") v = true;
+    else if (rawV === "false") v = false;
+    else if (rawV !== "" && !Number.isNaN(Number(rawV))) v = Number(rawV);
+
+    films.update(filmId, (d) => {
+      d[k] = v;
+    });
+    openFactFilmId = null;
+    renderFilmsGraph();
+    bindLiveDatalog();
+  });
+
+  boot(false);
+</script>
+
+<style>
+  .xdb-wb {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    margin-top: 1.25rem;
+    font-family: var(--sans);
+    color: var(--ink);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+  }
+
+  /* ---- Top Navigation Bar ---- */
+  .wb-topbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding-bottom: 12px;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .wb-scenarios {
+    display: inline-flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .wb-mode-tab {
+    font-family: var(--sans);
+    font-size: 0.88rem;
+    font-weight: 600;
+    padding: 8px 16px;
+    border: 1px solid var(--line);
+    background: var(--card);
+    color: var(--muted);
+    cursor: pointer;
+    transition: border-color 150ms ease, color 150ms ease, background-color 150ms ease;
+  }
+
+  .wb-mode-tab:hover {
+    color: var(--ink);
+    border-color: #c2c0b6;
+  }
+
+  .wb-mode-tab.active {
+    background: var(--ink);
+    border-color: var(--ink);
+    color: #ffffff;
+  }
+
+  .wb-topbar-right {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .wb-seg {
+    display: inline-flex;
+    background: var(--bg2);
+    border: 1px solid var(--line);
+    padding: 2px;
+    gap: 2px;
+  }
+
+  .wb-seg button {
+    font-family: var(--sans);
+    font-size: 0.78rem;
+    font-weight: 500;
+    padding: 5px 11px;
+    border: 0;
+    background: transparent;
+    color: var(--muted);
+    cursor: pointer;
+  }
+
+  .wb-seg button:hover {
+    color: var(--ink);
+  }
+
+  .wb-seg button.active {
+    background: var(--card);
+    color: var(--ink);
+    font-weight: 600;
+    box-shadow: 0 1px 2px rgba(21, 23, 28, 0.06);
+  }
+
+  .wb-btn {
+    font-family: var(--sans);
+    font-size: 0.8rem;
+    font-weight: 600;
+    padding: 7px 14px;
+    border: 1px solid var(--ink);
+    background: var(--card);
+    color: var(--ink);
+    cursor: pointer;
+    white-space: nowrap;
+  }
+
+  .wb-btn.primary {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: #ffffff;
+  }
+
+  .wb-btn.primary:hover {
+    background: #1f3bb3;
+    border-color: #1f3bb3;
+  }
+
+  .wb-btn.ghost {
+    border-color: var(--line);
+    background: transparent;
+    color: var(--muted);
+    font-weight: 500;
+  }
+
+  .wb-btn.ghost:hover {
+    color: var(--ink);
+    border-color: #c2c0b6;
+  }
+
+  .wb-btn.sm {
+    font-size: 0.74rem;
+    padding: 4px 9px;
+  }
+
+  /* ---- Banner ---- */
+  .wb-banner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 9px 14px;
+    font-size: 0.83rem;
+    border: 1px solid var(--line);
+  }
+  .wb-banner[hidden] {
+    display: none;
+  }
+  .wb-banner.ok {
+    background: #eef2ff;
+    border-color: #c7d5fe;
+    color: #1e3a8a;
+  }
+  .wb-banner.err {
+    background: #fff1f2;
+    border-color: #fecdd3;
+    color: #9f1239;
+  }
+  .wb-banner-close {
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font-size: 1.1rem;
+    line-height: 1;
+    padding: 2px 6px;
+    cursor: pointer;
+  }
+
+  /* ---- Two-Pane Split ---- */
+  .wb-split {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 20px;
+    align-items: start;
+  }
+  .wb-split[hidden] {
+    display: none;
+  }
+
+  @media (min-width: 64rem) {
+    .wb-split {
+      grid-template-columns: minmax(0, 1.06fr) minmax(0, 0.94fr);
+    }
+    .wb-query-card {
+      position: sticky;
+      top: 4.75rem;
+    }
+  }
+
+  /* ---- Left Data Card (Light xdb.dev sheet) ---- */
+  .wb-data-card {
+    background: var(--card);
+    border: 1px solid var(--line);
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .wb-card-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 14px 18px;
+    border-bottom: 1px solid var(--line);
+    background: var(--bg2);
+  }
+
+  .wb-card-head h3 {
+    margin: 0;
+    font-size: 1rem;
+    font-weight: 650;
+    letter-spacing: -0.01em;
+    color: var(--ink);
+  }
+
+  .wb-sub {
+    margin: 2px 0 0;
+    font-size: 0.78rem;
+    color: var(--muted);
+  }
+
+  .wb-sub code {
+    font-family: var(--mono);
+    font-size: 0.74rem;
+    color: var(--ink);
+  }
+
+  .wb-stat {
+    font-family: var(--mono);
+    font-size: 0.74rem;
+    color: var(--muted);
+  }
+
+  /* ---- Movies Table ---- */
+  .wb-table-scroll {
+    overflow-x: auto;
+  }
+
+  .wb-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.86rem;
+  }
+
+  .wb-table th {
+    font-family: var(--mono);
+    font-size: 0.68rem;
+    font-weight: 500;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--muted);
+    text-align: left;
+    padding: 9px 12px;
+    border-bottom: 1px solid var(--line);
+    background: var(--bg);
+  }
+
+  .wb-table td {
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--line);
+    vertical-align: middle;
+  }
+
+  .wb-table :is(th, td):nth-child(2) {
+    padding-right: 18px;
+  }
+
+  .wb-table :is(th, td).num {
+    text-align: right;
+    white-space: nowrap;
+  }
+
+  .wb-table :is(th, td).act {
+    text-align: right;
+    white-space: nowrap;
+    width: 1%;
+  }
+
+  :global(.wb-movie-cell) {
+    display: flex;
+    align-items: baseline;
+    gap: 7px;
+  }
+
+  :global(.wb-year) {
+    font-family: var(--mono);
+    font-size: 0.75rem;
+    color: var(--muted);
+  }
+
+  :global(.wb-vote-wrap) {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  :global(.wb-row-acts) {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+
+  :global(.wb-mini-btn) {
+    font-family: var(--sans);
+    font-size: 0.74rem;
+    font-weight: 500;
+    line-height: 1;
+    padding: 5px 8px;
+    min-height: 26px;
+    border: 1px solid var(--line);
+    background: var(--bg);
+    color: var(--ink);
+    cursor: pointer;
+  }
+
+  :global(.wb-mini-btn:hover) {
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+
+  :global(.wb-mini-btn.accent) {
+    background: #eef2ff;
+    border-color: #c7d5fe;
+    color: var(--accent);
+    font-weight: 600;
+  }
+
+  :global(.wb-mini-btn.accent:hover) {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: #ffffff;
+  }
+
+  :global(.wb-mini-btn.quiet) {
+    border-color: transparent;
+    background: transparent;
+    color: var(--muted);
+    font-size: 0.92rem;
+    padding: 4px 7px;
+  }
+
+  :global(.wb-mini-btn.quiet:hover) {
+    color: #be123c;
+    background: #fff1f2;
+  }
+
+  /* ---- Add Movie Footer ---- */
+  .wb-add-bar {
+    display: grid;
+    grid-template-columns: minmax(110px, 1.15fr) 70px minmax(130px, 1.25fr) auto;
+    align-items: end;
+    gap: 8px;
+    padding: 14px 18px;
+    background: var(--bg);
+  }
+
+  .wb-add-bar > .wb-btn {
+    height: 34px;
+    padding: 0 14px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  @media (max-width: 560px) {
+    .wb-add-bar {
+      grid-template-columns: 1fr 84px;
+    }
+    .wb-field.dir,
+    .wb-add-bar > .wb-btn {
+      grid-column: 1 / -1;
+    }
+  }
+
+  .wb-field {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+  }
+
+  .wb-field label {
+    font-family: var(--mono);
+    font-size: 0.68rem;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--muted);
+  }
+
+  .wb-field input,
+  .wb-field select {
+    font-family: var(--sans);
+    font-size: 0.83rem;
+    height: 34px;
+    padding: 0 9px;
+    border: 1px solid var(--line);
+    background: var(--card);
+    color: var(--ink);
+    min-width: 0;
+  }
+
+  /* ---- KV Film List ---- */
+  .wb-film-list {
+    display: flex;
+    flex-direction: column;
+  }
+
+  :global(.wb-film-row) {
+    padding: 13px 18px;
+    border-bottom: 1px solid var(--line);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  :global(.wb-film-row:last-child) {
+    border-bottom: 0;
+  }
+
+  :global(.wb-film-row.is-hidden) {
+    background: var(--bg);
+    opacity: 0.78;
+  }
+
+  :global(.wb-film-top) {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+
+  :global(.wb-film-title) {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    font-size: 0.92rem;
+  }
+
+  :global(.wb-muted-tag) {
+    font-family: var(--mono);
+    font-size: 0.68rem;
+    padding: 1px 6px;
+    background: var(--bg2);
+    border: 1px solid var(--line);
+    color: var(--muted);
+  }
+
+  :global(.wb-film-controls) {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  :global(.wb-genre-select) {
+    font-family: var(--mono);
+    font-size: 0.74rem;
+    height: 26px;
+    padding: 0 6px;
+    border: 1px solid var(--line);
+    background: var(--bg);
+    color: var(--c-attr);
+    cursor: pointer;
+  }
+
+  :global(.wb-chip-line) {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    font-size: 0.78rem;
+  }
+
+  :global(.wb-chip-wrap) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 5px;
+    min-width: 0;
+  }
+
+  :global(.wb-line-lbl) {
+    font-family: var(--mono);
+    font-size: 0.67rem;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--muted);
+    width: 64px;
+    flex-shrink: 0;
+  }
+
+  :global(.wb-pill) {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 0.76rem;
+    padding: 2px 7px;
+    border: 1px solid var(--line);
+    background: var(--bg);
+    color: var(--ink);
+  }
+
+  :global(.wb-pill.actor) {
+    background: #ffffff;
+  }
+
+  :global(.wb-pill.edge) {
+    background: #f5f3ff;
+    border-color: #ddd6fe;
+    color: #5b21b6;
+  }
+
+  :global(.wb-pill.fact) {
+    font-family: var(--mono);
+    font-size: 0.72rem;
+    background: #ecfdf5;
+    border-color: #bbf7d0;
+    color: #065f46;
+  }
+
+  :global(.wb-pill button) {
+    border: 0;
+    background: transparent;
+    color: var(--muted);
+    font-size: 0.85rem;
+    line-height: 1;
+    padding: 0 2px;
+    cursor: pointer;
+  }
+
+  :global(.wb-pill button:hover) {
+    color: #be123c;
+  }
+
+  :global(.wb-inline-add) {
+    max-width: 92px;
+  }
+
+  :global(.wb-inline-add),
+  :global(.wb-inline-btn) {
+    font-family: var(--sans);
+    font-size: 0.73rem;
+    height: 24px;
+    padding: 0 7px;
+    border: 1px dashed #c5c4bc;
+    background: transparent;
+    color: var(--muted);
+    cursor: pointer;
+  }
+
+  :global(.wb-inline-add:hover),
+  :global(.wb-inline-btn:hover) {
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+
+  :global(.wb-fact-form) {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 5px;
+  }
+
+  :global(.wb-fact-form input) {
+    font-family: var(--mono);
+    font-size: 0.74rem;
+    height: 26px;
+    width: 120px;
+    padding: 0 7px;
+    border: 1px solid var(--line);
+    background: var(--card);
+    color: var(--ink);
+  }
+
+  /* ---- Right Query Inspector Card (Dark Stripe/CodeTabs style) ---- */
+  .wb-query-card {
+    color-scheme: dark;
+    background: #181a20;
+    border: 1px solid #2b2f3a;
+    border-radius: 8px;
+    color: #e6edf3;
+    overflow: hidden;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .wb-qhead {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 8px 12px;
+    background: #21242d;
+    border-bottom: 1px solid #2b2f3a;
+  }
+
+  .wb-qtabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+
+  .wb-qtab {
+    font-family: var(--sans);
+    font-size: 0.76rem;
+    font-weight: 600;
+    padding: 5px 9px;
+    border: 0;
+    border-radius: 5px;
+    background: transparent;
+    color: #9aa2b2;
+    cursor: pointer;
+  }
+
+  .wb-qtab:hover {
+    color: #ffffff;
+  }
+
+  .wb-qtab.active {
+    background: var(--accent);
+    color: #ffffff;
+  }
+
+  .wb-view-switch {
+    display: inline-flex;
+    padding: 2px;
+    background: #15171d;
+    border: 1px solid #2b2f3a;
+    border-radius: 5px;
+  }
+
+  .wb-view-switch button {
+    font-family: var(--mono);
+    font-size: 0.68rem;
+    font-weight: 600;
+    padding: 3px 8px;
+    border: 0;
+    border-radius: 3px;
+    background: transparent;
+    color: #8b93a5;
+    cursor: pointer;
+  }
+
+  .wb-view-switch button.active {
+    background: #2b303d;
+    color: #ffffff;
+  }
+
+  .wb-qbody {
+    padding: 14px 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    min-width: 0;
+  }
+  .wb-qbody[hidden] {
+    display: none;
+  }
+
+  .wb-qdesc {
+    font-size: 0.8rem;
+    line-height: 1.45;
+    color: #9aa2b2;
+  }
+
+  .wb-qcontrols {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+  .wb-qcontrols[hidden] {
+    display: none;
+  }
+
+  .wb-dark-input,
+  .wb-dark-select {
+    font-family: var(--sans);
+    font-size: 0.8rem;
+    height: 32px;
+    padding: 0 10px;
+    border: 1px solid #2f3545;
+    border-radius: 5px;
+    background: #12141a;
+    color: #e6edf3;
+    flex: 1 1 160px;
+    min-width: 0;
+  }
+
+  .wb-dark-input.mono {
+    font-family: var(--mono);
+    font-size: 0.76rem;
+  }
+
+  .wb-dark-lbl {
+    font-family: var(--mono);
+    font-size: 0.73rem;
+    color: #9aa2b2;
+  }
+
+  .wb-dark-seg {
+    display: inline-flex;
+    background: #12141a;
+    border: 1px solid #2f3545;
+    border-radius: 5px;
+    padding: 2px;
+    gap: 2px;
+  }
+
+  .wb-dark-seg button {
+    font-family: var(--sans);
+    font-size: 0.74rem;
+    padding: 4px 9px;
+    border: 0;
+    border-radius: 3px;
+    background: transparent;
+    color: #9aa2b2;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+
+  .wb-dark-seg button.active {
+    background: #272c38;
+    color: #ffffff;
+    font-weight: 600;
+  }
+
+  .wb-footprint-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    padding: 7px 10px;
+    border-radius: 5px;
+    background: #12141a;
+    border: 1px solid #282d3a;
+    font-size: 0.76rem;
+    color: #9aa2b2;
+  }
+
+  .wb-footprint-bar strong {
+    font-family: var(--mono);
+    color: #79c0ff;
+  }
+
+  .wb-footprint-bar em {
+    font-style: normal;
+    color: #7b8394;
+  }
+
+  .wb-footprint-bar code {
+    font-family: var(--mono);
+    font-size: 0.72rem;
+    color: #c9d1d9;
+  }
+
+  .wb-qpresets {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .wb-dark-chip {
+    font-family: var(--sans);
+    font-size: 0.75rem;
+    padding: 4px 10px;
+    border: 1px solid #2f3545;
+    border-radius: 5px;
+    background: #12141a;
+    color: #9aa2b2;
+    cursor: pointer;
+  }
+
+  .wb-dark-chip:hover,
+  .wb-dark-chip.active {
+    border-color: #58a6ff;
+    color: #ffffff;
+    background: #1b2436;
+  }
+
+  /* ---- Result Table & JSON Output ---- */
+  .wb-results {
+    border: 1px solid #2b2f3a;
+    border-radius: 6px;
+    background: #13151b;
+    overflow-x: auto;
+  }
+
+  :global(.wb-rtable) {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.81rem;
+  }
+
+  :global(.wb-rtable th) {
+    font-family: var(--mono);
+    font-size: 0.67rem;
+    font-weight: 500;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: #8b949e;
+    text-align: left;
+    padding: 8px 12px;
+    background: #1b1e26;
+    border-bottom: 1px solid #2b2f3a;
+  }
+
+  :global(.wb-rtable td) {
+    padding: 8px 12px;
+    border-bottom: 1px solid #222631;
+    color: #e6edf3;
+  }
+
+  :global(.wb-rtable tr:last-child td) {
+    border-bottom: 0;
+  }
+
+  :global(.wb-rtable :is(th, td).num) {
+    text-align: right;
+    font-family: var(--mono);
+  }
+
+  :global(.wb-json-out) {
+    margin: 0;
+    padding: 10px 12px;
+    font-family: var(--mono);
+    font-size: 0.74rem;
+    line-height: 1.5;
+    max-height: 240px;
+    overflow: auto;
+    color: #c9d1d9;
+    background: transparent;
+  }
+
+  :global(.wb-empty) {
+    padding: 18px 14px;
+    font-size: 0.8rem;
+    color: #8b949e;
+    text-align: center;
+  }
+
+  :global(.wb-err-box) {
+    padding: 10px 12px;
+    font-family: var(--mono);
+    font-size: 0.75rem;
+    color: #ffa198;
+    background: #2d1519;
+  }
+
+  .wb-editor-wrap {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+
+  .wb-editor-lbl {
+    font-family: var(--mono);
+    font-size: 0.71rem;
+    color: #8b949e;
+  }
+
+  .wb-editor-lbl code {
+    color: #a5d6ff;
+  }
+
+  .wb-dark-textarea {
+    width: 100%;
+    font-family: var(--mono);
+    font-size: 0.74rem;
+    line-height: 1.48;
+    padding: 9px 11px;
+    border: 1px solid #2f3545;
+    border-radius: 5px;
+    background: #12141a;
+    color: #e6edf3;
+    resize: vertical;
+  }
+
+  .wb-code-drawer {
+    border-top: 1px solid #262a35;
+    padding-top: 8px;
+  }
+
+  .wb-code-drawer summary {
+    font-family: var(--mono);
+    font-size: 0.73rem;
+    color: #9aa2b2;
+    cursor: pointer;
+    user-select: none;
+  }
+
+  .wb-code-drawer summary:hover {
+    color: #ffffff;
+  }
+
+  .wb-code-drawer pre {
+    margin: 8px 0 0;
+    padding: 10px 12px;
+    border-radius: 5px;
+    background: #12141a;
+    border: 1px solid #262a35;
+    font-family: var(--mono);
+    font-size: 0.73rem;
+    line-height: 1.5;
+    color: #a5d6ff;
+    overflow-x: auto;
+  }
+
+  /* ---- Collapsible Watch Stream Footer ---- */
+  .wb-watch-drawer {
+    border: 1px solid var(--line);
+    background: var(--card);
+  }
+
+  .wb-watch-summary {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 9px 14px;
+    cursor: pointer;
+    font-size: 0.8rem;
+    list-style: none;
+  }
+
+  .wb-watch-summary::-webkit-details-marker {
+    display: none;
+  }
+
+  .wb-watch-left {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 9px;
+    min-width: 0;
+  }
+
+  .wb-pulse {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: #16a34a;
+    flex-shrink: 0;
+  }
+
+  .wb-watch-left code {
+    font-family: var(--mono);
+    font-size: 0.75rem;
+    color: var(--ink);
+  }
+
+  .wb-watch-latest {
+    font-family: var(--mono);
+    font-size: 0.74rem;
+    color: var(--muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .wb-watch-count {
+    font-family: var(--mono);
+    font-size: 0.74rem;
+    font-weight: 600;
+    color: var(--accent);
+  }
+
+  .wb-watch-body {
+    border-top: 1px solid var(--line);
+    padding: 10px 14px;
+    background: var(--bg);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .wb-watch-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 0.75rem;
+    color: var(--muted);
+  }
+
+  .wb-watch-log {
+    margin: 0;
+    padding: 10px 12px;
+    background: var(--card);
+    border: 1px solid var(--line);
+    font-family: var(--mono);
+    font-size: 0.73rem;
+    line-height: 1.5;
+    max-height: 160px;
+    overflow: auto;
+  }
+
+  /* Focus rings & mobile input sizing */
+  .xdb-wb :is(button, input, select, textarea, summary):focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+
+  @media (max-width: 640px) {
+    .wb-field input,
+    .wb-field select,
+    .wb-dark-input,
+    .wb-dark-select,
+    .wb-dark-textarea {
+      font-size: 16px;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .wb-mode-tab {
+      transition: none;
+    }
+  }
+</style>

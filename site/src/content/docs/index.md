@@ -47,8 +47,9 @@ Look up exact CLI flags, Go signatures, filter operators, and wire payloads:
 
 Use XDB in TypeScript and the browser with `@xdb-dev/xdb`:
 
-- [xdb.js Guide](./js/index.mdx): Install `@xdb-dev/xdb`, open `memory` or `idb` stores, define optimistic Zod collections with graph edges, run field-level live queries with React 19 hooks, and sync with `xdb serve` or LittleWork.
-- [xdb.js API Reference](./js/reference.mdx): Package exports, `createDB`, `createCollection`, `QueryBuilder`, React hooks, `SyncAdapter`, and `xdb serve` HTTP/SSE endpoints.
+- [xdb.js Guide](./js/index.mdx): Install `@xdb-dev/xdb`, open `memory` or `idb` stores, define optimistic Zod collections with graph edges, run field-level live queries with React 19 hooks, query `ModeKV` graphs with Datalog, and sync with `xdb serve` or LittleWork.
+- [xdb.js Live Playground](./js/examples.mdx): Mutate an IMDb movie catalog (`ModeStrict`) and cast & influence graph (`ModeKV`) in the browser and watch fluent joins, JSON filters, Datalog rules, and `Watch` events update live.
+- [xdb.js API Reference](./js/reference.mdx): Package exports, `createDB`, `createCollection`, `QueryBuilder`, `datalog` / `liveDatalog`, React hooks, `SyncAdapter`, and `xdb serve` HTTP/SSE endpoints.
 
 ## Architecture
 
@@ -68,4 +69,4 @@ Explore how the core model, shared SQL engine, and backend drivers fit together:
 | `github.com/xdb-dev/xdb/driver/sqlstore` | Shared SQL query, edge, migration, and KV engine for relational `Dialect` implementations. |
 | `github.com/xdb-dev/xdb/driver/drivertest` | Conformance and benchmark suite for `Driver` implementations. |
 | `github.com/xdb-dev/xdb/cmd/xdb` | Direct CLI binary and `xdb serve` HTTP/SSE sync daemon. Opens `~/.xdb/data`, a SQLite path, or a `postgres://` DSN. |
-| `@xdb-dev/xdb` ([xdb.js](https://github.com/xdb-dev/xdb.js)) | TypeScript and browser edition with `memory` and `idb` drivers, optimistic Zod collections, fluent live joins, React 19 hooks, and daemon sync. |
+| `@xdb-dev/xdb` ([xdb.js](https://github.com/xdb-dev/xdb.js)) | TypeScript and browser edition with `memory` and `idb` drivers, optimistic Zod collections, fluent live joins, `ModeKV` Datalog, React 19 hooks, and daemon sync. |

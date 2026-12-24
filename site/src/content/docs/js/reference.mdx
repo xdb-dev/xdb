@@ -20,9 +20,10 @@ import Param from "../../../components/docs/Param.astro";
 | Import | Contents |
 | --- | --- |
 | `@xdb-dev/xdb` | `createDB`, `Store`, `createCollection`, `query`, expression helpers, `URI`, `defineSchema`, `diffSchemas`, JSON `Filter`, `XDBError`, `memory()`, `createSyncEngine`, `xdbDaemonAdapter`, `lwDaemonAdapter`. |
+| `@xdb-dev/xdb/datalog` | `datalog`, `liveDatalog`, `attachKVIndex`, `KVTripleIndex`, `scalarValueKey`, `isVar` for `ModeKV` schemas. |
 | `@xdb-dev/xdb/idb` | `idb(name, opts?)` IndexedDB driver (`schemas`, `records`, `edges`, `events` object stores). |
 | `@xdb-dev/xdb/memory` | `memory()` in-memory reference driver with all optional capabilities. |
-| `@xdb-dev/xdb/react` | `XDBProvider`, `useStore`, `useLiveQuery`, `useRecord`, `useWatch`. |
+| `@xdb-dev/xdb/react` | `XDBProvider`, `useStore`, `useLiveQuery`, `useDatalogQuery`, `useRecord`, `useWatch`. |
 | `@xdb-dev/xdb/sync` | `createSyncEngine`, `xdbDaemonAdapter`, `lwDaemonAdapter`, `memorySyncAdapter`, `SyncAdapter`. |
 | `@xdb-dev/xdb/drivertest` | `runDriverSuite(name, openDriver)` conformance test suite for custom `Driver` implementations. |
 
@@ -47,7 +48,7 @@ pnpm add @xdb-dev/xdb zod
 <ParamList title="createDB options">
   <Param name="driver" type="Driver">Local persistence driver (`memory()` or `idb(name)`). Defaults to `memory()`.</Param>
   <Param name="collections" type="Record<string, Collection>">Collections bound to the store and hydrated on startup.</Param>
-  <Param name="schemas" type="SchemaDef[]">Additional schemas to define without a collection wrapper.</Param>
+  <Param name="schemas" type="SchemaDef[]">Additional schemas to define directly on the store.</Param>
   <Param name="sync" type="{ adapter: SyncAdapter; scopes?: string[] }">Optional sync configuration started automatically after hydration.</Param>
 </ParamList>
 
@@ -63,25 +64,27 @@ pnpm add @xdb-dev/xdb zod
 
 ```ts
 const db = await createDB({
-  driver: idb("myapp"),
-  collections: { users, posts },
+  driver: idb("xdb-imdb"),
+  collections: { directors, movies },
   sync: {
     adapter: xdbDaemonAdapter({ url: "http://127.0.0.1:7777" }),
-    scopes: ["xdb://app"],
+    scopes: ["xdb://imdb"],
   },
 });
 
 // Optimistic writes return a Transaction
-const tx = posts.insert({
-  id: "p-1",
-  title: "Hello",
-  author: "u-1",
-  views: 0,
+const tx = movies.insert({
+  id: "m-inception",
+  title: "Inception",
+  year: 2010,
+  director: "d-nolan",
+  rating: 8.8,
+  votes: 2500,
 });
 await tx.isPersisted.promise;
 
 // Sync read with inline single-edge expansion
-const post = posts.get("p-1", { expand: ["author"] });
+const movie = movies.get("m-inception", { expand: ["director"] });
 ```
 
 </div>
@@ -96,27 +99,76 @@ const post = posts.get("p-1", { expand: ["author"] });
 
 `QueryBuilder` supports `from`, `join` (`left`, `inner`, `right`, `full`), `where`, `groupBy`, `having`, `distinct`, `select`, `orderBy`, `limit`, `offset`, and `fn.where`/`fn.select`. Expression helpers include `eq`, `ne`, `gt`, `gte`, `lt`, `lte`, `and`, `or`, `not`, `inArray`, `contains`, `icontains`, `like`, `ilike`, `startsWith`, `endsWith`, `isNull`, `coalesce`, `caseWhen`, and aggregates `count`, `sum`, `avg`, `min`, `max`.
 
-Queries track field-level `Footprint`s: updating a field not referenced in `where`, `join`, `select`, `orderBy`, or `groupBy` does not invalidate the live query.
+Queries track field-level `Footprint`s: each live query subscribes strictly to the fields referenced in `where`, `join`, `select`, `orderBy`, and `groupBy`.
 
 <div slot="rail">
 
 ```tsx
 import { XDBProvider, useLiveQuery, useRecord } from "@xdb-dev/xdb/react";
-import { eq, gt, icontains, and } from "@xdb-dev/xdb";
+import { eq, gte, icontains, and } from "@xdb-dev/xdb";
 
-function Feed() {
+function TopChart() {
   const { data } = useLiveQuery((q) =>
     q
-      .from({ post: posts })
-      .innerJoin({ user: users }, ({ post, user }) => eq(post.author, user.id))
-      .where(({ post }) => and(gt(post.views, 10), icontains(post.title, "xdb")))
-      .select(({ post, user }) => ({ id: post.id, title: post.title, by: user.name }))
-      .orderBy(({ post }) => post.views, "desc"),
+      .from({ movie: movies })
+      .innerJoin({ dir: directors }, ({ movie, dir }) => eq(movie.director, dir.id))
+      .where(({ movie }) => and(gte(movie.rating, 8.5), icontains(movie.title, "in")))
+      .select(({ movie, dir }) => ({ id: movie.id, title: movie.title, director: dir.name }))
+      .orderBy(({ movie }) => movie.votes, "desc"),
   );
 
-  const featured = useRecord("xdb://app/posts/p-1", { expand: ["author"] });
+  const featured = useRecord("xdb://imdb/movies/m-inception", { expand: ["director"] });
   return <pre>{JSON.stringify({ featured, data })}</pre>;
 }
+```
+
+</div>
+
+</RefSection>
+
+<RefSection id="datalog">
+
+## ModeKV Datalog (`@xdb-dev/xdb/datalog`)
+
+<VerbBadge verb="DATALOG" signature="datalog(store, query) · liveDatalog(store, query) · useDatalogQuery(query)" />
+
+`attachKVIndex(store)` lazily attaches an incremental `EAV` / `AEV` / scalar-`VAE` triple index for `ModeKV` schemas (`strings <= 256` chars, numbers, booleans, and `Date`s are indexed in `VAE`; larger strings, `bytes`, and `json` values fall back to `AEV`). Outgoing `many` and `*` edges on `ModeKV` schemas are indexed alongside attributes as `[srcURI, edge, dstURI]`.
+
+<ParamList title="DatalogQuery fields">
+  <Param name="find" type="readonly `?${string}`[]" required>Variables projected into each deduplicated result tuple.</Param>
+  <Param name="where" type="readonly WhereClause[]" required>Conjunction of `[e, a, v]` triple patterns (supporting `schema/?id` path templates), `{ not: [...] }`, `{ or: [[...], [...]] }`, `{ rule: [name, ...args] }`, and `(bindings) => boolean` predicates.</Param>
+  <Param name="rules" type="Record<string, { head: Var[]; where: WhereClause[] }[]>">Named derived or recursive Datalog rules evaluated to least fixed point with cycle safety.</Param>
+  <Param name="scope" type="string">Optional namespace or schema URI restricting unbound entity scans.</Param>
+  <Param name="select" type="(bindings) => Row">Optional typed row mapper; when omitted, `datalog` returns tuple arrays matching `find`.</Param>
+</ParamList>
+
+<div slot="rail">
+
+```ts
+import { datalog } from "@xdb-dev/xdb/datalog";
+
+const influenced = datalog(db.store, {
+  find: ["?dst", "?title", "?year"],
+  where: [
+    { rule: ["influenced", "xdb://imdb/films/f-matrix", "?dst"] },
+    ["?dst", "title", "?title"],
+    ["?dst", "year", "?year"],
+  ],
+  rules: {
+    influenced: [
+      { head: ["?a", "?b"], where: [["?a", "inspired", "?b"]] },
+      {
+        head: ["?a", "?c"],
+        where: [["?a", "inspired", "?b"], { rule: ["influenced", "?b", "?c"] }],
+      },
+    ],
+  },
+  select: (b) => ({
+    uri: String(b["?dst"]),
+    title: String(b["?title"]),
+    year: Number(b["?year"]),
+  }),
+});
 ```
 
 </div>
@@ -157,7 +209,7 @@ import { createSyncEngine, xdbDaemonAdapter } from "@xdb-dev/xdb/sync";
 const sync = createSyncEngine({
   store: db.store,
   adapter: xdbDaemonAdapter({ url: "http://127.0.0.1:7777" }),
-  scopes: ["xdb://app"],
+  scopes: ["xdb://imdb"],
   onConflict: (conflicts) => console.warn(conflicts),
 });
 await sync.start();
