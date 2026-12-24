@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -13,11 +14,17 @@ import (
 	"github.com/xdb-dev/xdb/driver/sqlite"
 )
 
+func setClock(drv xdb.Driver, now func() time.Time) {
+	drv.(*sqlite.Driver).SetClock(now)
+}
+
 func TestConformanceDirectory(t *testing.T) {
-	drivertest.Run(t, func(t *testing.T) xdb.Driver {
+	drivertest.RunWithOptions(t, func(t *testing.T) xdb.Driver {
 		drv, err := sqlite.Open(t.TempDir())
 		require.NoError(t, err)
 		return drv
+	}, drivertest.SuiteOptions{
+		SetClock: setClock,
 	})
 }
 
@@ -28,6 +35,7 @@ func TestConformanceMemory(t *testing.T) {
 		return drv
 	}, drivertest.SuiteOptions{
 		SingleNamespace: true,
+		SetClock:        setClock,
 	})
 }
 
@@ -38,6 +46,7 @@ func TestConformanceFile(t *testing.T) {
 		return drv
 	}, drivertest.SuiteOptions{
 		SingleNamespace: true,
+		SetClock:        setClock,
 	})
 }
 

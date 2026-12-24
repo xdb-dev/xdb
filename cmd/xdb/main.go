@@ -9,7 +9,7 @@
 //
 //	xdb schema diff   --dir schemas/ [--ns <ns>] [--name <slug> --out migrations/]
 //	xdb schema apply  --dir schemas/ [--ns <ns>] [--dry-run] [--allow-destructive]
-//	xdb schemas create --uri <uri> [--mode strict|kv] [--json '...' | --file <path> | -]
+//	xdb schemas create --uri <uri> [--mode strict|kv|log] [--json '...' | --file <path> | -]
 //	xdb schemas get    --uri <uri>
 //	xdb schemas ls     [--ns <ns>]
 //	xdb schemas rm     --uri <uri>
@@ -19,6 +19,9 @@
 //	xdb put    --uri <uri> [--if-version N] [--json '...' | --file <path> | -]
 //	xdb patch  --uri <uri> [--if-version N] [--json '...' | --file <path> | -]
 //	xdb rm     --uri <uri> [--if-version N]
+//	xdb append --uri <schema> [--json '...' | --file <path> | --stdin]
+//	xdb prune  --uri <schema> [--before <time>] [--before-seq N]
+//	xdb compact --uri <schema> [--before <time>] [--to-parquet <dir>] [--drop-hot]
 //	xdb link   --src <uri> --edge <name> --dst <uri> [--json '<props>' | -]
 //	xdb unlink --src <uri> --edge <name> --dst <uri>
 //	xdb links  --uri <uri> --edge <edge|schema.edge> [--in] [--include-records] [--filter '<json>']

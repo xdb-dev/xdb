@@ -127,7 +127,12 @@ func rowsJSON(t *testing.T, rows []xdb.Row) string {
 
 func (e *env) aggregate(t *testing.T, opts ...xdb.AggOption) string {
 	t.Helper()
-	rows, err := e.store.Aggregate(e.ctx, "xdb:///hits", opts...)
+	return e.aggregateOf(t, "xdb:///hits", opts...)
+}
+
+func (e *env) aggregateOf(t *testing.T, uri string, opts ...xdb.AggOption) string {
+	t.Helper()
+	rows, err := e.store.Aggregate(e.ctx, uri, opts...)
 	requireNoError(t, err, "Aggregate")
 	return rowsJSON(t, rows)
 }
@@ -136,13 +141,18 @@ func (e *env) aggregate(t *testing.T, opts ...xdb.AggOption) string {
 // in-memory evaluation of the stored records.
 func (e *env) requireEvaluated(t *testing.T, name string, opts ...xdb.AggOption) {
 	t.Helper()
+	e.requireEvaluatedOf(t, "xdb:///hits", name, opts...)
+}
+
+func (e *env) requireEvaluatedOf(t *testing.T, uri, name string, opts ...xdb.AggOption) {
+	t.Helper()
 
 	plain, err := xdb.Open(plainDriver{e.drv})
 	requireNoError(t, err, "Open plain store")
-	rows, err := plain.Aggregate(e.ctx, "xdb:///hits", opts...)
+	rows, err := plain.Aggregate(e.ctx, uri, opts...)
 	requireNoError(t, err, "%s: evaluate", name)
 
-	requireEqual(t, e.aggregate(t, opts...), rowsJSON(t, rows), "%s: Aggregate", name)
+	requireEqual(t, e.aggregateOf(t, uri, opts...), rowsJSON(t, rows), "%s: Aggregate", name)
 }
 
 func jsonPathFilters() []filterCase {

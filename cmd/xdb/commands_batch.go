@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"strconv"
+	"time"
 
 	"github.com/xdb-dev/xdb"
 )
@@ -19,6 +20,7 @@ import (
 const (
 	opPut    = "put"
 	opPatch  = "patch"
+	opAppend = "append"
 	opDelete = "delete"
 	opLink   = "link"
 	opUnlink = "unlink"
@@ -49,7 +51,7 @@ type batchOp struct {
 var cmdBatch = command{
 	name:    "batch",
 	args:    "[-]",
-	summary: "Run NDJSON ops (put, patch, delete, link, unlink) in one transaction",
+	summary: "Run NDJSON ops (put, patch, append, delete, link, unlink) in one transaction",
 	maxArgs: 1,
 	setup: func(fs *flag.FlagSet) runFunc {
 		file := fs.String("file", "", `read the NDJSON ops from a file (default stdin)`)
@@ -87,14 +89,15 @@ var cmdBatch = command{
 				return err
 			}
 
-			render := &table{header: []string{"OP", "URI", "VERSION"}}
+			render := &table{header: []string{"OP", "URI", "VERSION/SEQ"}}
 			for _, r := range results {
 				obj := r.(object)
-				version := ""
-				if len(obj) > 2 && obj[2].key == "version" {
-					version = strconv.FormatInt(obj[2].value.(int64), 10)
+				position := ""
+				hasPosition := len(obj) > 2 && (obj[2].key == "version" || obj[2].key == "seq")
+				if hasPosition {
+					position = strconv.FormatInt(obj[2].value.(int64), 10)
 				}
-				render.add(obj[0].value.(string), obj[1].value.(string), version)
+				render.add(obj[0].value.(string), obj[1].value.(string), position)
 			}
 			return a.emitList(results, nil, func() *table { return render })
 		}
@@ -178,6 +181,8 @@ func parseBatchLine(
 
 		op.record, err = recordFromJSON(u.String(), op.Data, def)
 		return op, err
+	case opAppend:
+		return parseAppend(ctx, store, schemas, op)
 	case opDelete:
 		return op, nil
 	case opLink, opUnlink:
@@ -191,8 +196,43 @@ func parseBatchLine(
 		op.props, err = propsFromJSON(op.Props)
 		return op, err
 	default:
-		return batchOp{}, invalidArg("unknown op %q: want put, patch, delete, link, or unlink", op.Op)
+		return batchOp{}, invalidArg("unknown op %q: want put, patch, append, delete, link, or unlink", op.Op)
 	}
+}
+
+// parseAppend checks an append op and decodes its log entry. The store reports
+// a missing schema.
+func parseAppend(
+	ctx context.Context,
+	store *xdb.Store,
+	schemas map[string]*xdb.SchemaDef,
+	op batchOp,
+) (batchOp, error) {
+	if op.IfVersion != nil {
+		return batchOp{}, invalidArg("append does not accept if_version: a log record has no version")
+	}
+	if op.Data == nil {
+		return batchOp{}, invalidArg("append needs data")
+	}
+	u, err := schemaURI(op.URI)
+	if err != nil {
+		return batchOp{}, err
+	}
+	def, err := cachedSchema(ctx, store, schemas, u)
+	if err != nil {
+		return batchOp{}, err
+	}
+	if def != nil && def.Mode() != xdb.ModeLog {
+		return batchOp{}, &xdb.Error{
+			Code:    xdb.CodeSchemaViolation,
+			URI:     u.String(),
+			Message: fmt.Sprintf("schema %q is a %s schema, not a log", u.Schema(), def.Mode()),
+			Err:     xdb.ErrSchemaViolation,
+		}
+	}
+
+	op.record, err = entryFromJSON(op.Data, def)
+	return op, err
 }
 
 func cachedSchema(
@@ -258,6 +298,17 @@ func runOp(ctx context.Context, tx *xdb.Tx, op batchOp) (object, error) {
 			return nil, err
 		}
 		return object{{"op", op.Op}, {"uri", uri}, {"version", rec.Version()}}, nil
+	case opAppend:
+		rec, err := tx.Append(ctx, uri, op.record)
+		if err != nil {
+			return nil, err
+		}
+		return object{
+			{"op", op.Op},
+			{"uri", rec.URI().String()},
+			{"seq", rec.Seq()},
+			{"ts", rec.Timestamp().UTC().Format(time.RFC3339Nano)},
+		}, nil
 	case opDelete:
 		remove := tx.Delete
 		if op.uri.Attr() != "" {

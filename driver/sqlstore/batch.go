@@ -123,6 +123,12 @@ func (s *Store) readMany(ctx context.Context, q execer, ns string, uris []xdb.UR
 			}
 			continue
 		}
+		if l.log {
+			if err := s.logReadMany(ctx, q, l, ns, ids, out); err != nil {
+				return nil, err
+			}
+			continue
+		}
 		if err := s.rowReadMany(ctx, q, l, ns, ids, out); err != nil {
 			return nil, err
 		}

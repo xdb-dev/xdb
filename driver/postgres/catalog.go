@@ -199,7 +199,7 @@ func (s *Driver) planSQL(
 		name := c.Schema().Schema()
 
 		def, ok := want[name]
-		if !ok {
+		if !ok || c.Kind() == xdb.ChangeDropSchema {
 			def = cur[name]
 		}
 

@@ -129,7 +129,7 @@ Struct mapping rules:
 - Exported fields map by their `xdb:"name"` tag, falling back to the Go field name. `xdb:"-"` skips the field.
 - Supported field types are `string`, signed and unsigned integers, `float32`, `float64`, `bool`, `[]byte`, `time.Time`, `json.RawMessage`, and pointers to any of these.
 - A `nil` pointer or empty `json.RawMessage` encodes as a null `Value`. A missing or null attribute decodes as the zero value.
-- Fields tagged `xdb:"_id"` (`string`), `xdb:"_version"` (`int64`), and `xdb:"_updated"` (`time.Time`) receive the record ID, version, and update timestamp on reads and are ignored on writes.
+- Fields tagged `xdb:"_id"` (`string`), `xdb:"_version"` (`int64`), and `xdb:"_updated"` (`time.Time`) receive the record ID, version, and update timestamp on reads and are ignored on writes. On a [log](logs.md), the tags are `xdb:"seq"` (`int64`) and `xdb:"_ts"` (`time.Time`).
 
 ## Related Concepts
 

@@ -61,12 +61,12 @@ When you only want to create or additively update one schema without listing eve
 | ------------ | --------- | ---------------- |
 | `ChangeCreateSchema` (`"create_schema"`) | Always | Never |
 | `ChangeDropSchema` (`"drop_schema"`) | Never | Always (drops table and all records) |
-| `ChangeAlterSchema` (`"alter_schema"`) | `Description` changes | `Mode` changes (`strict` <-> `kv`) |
+| `ChangeAlterSchema` (`"alter_schema"`) | `Description` changes | `Mode` changes (`strict` <-> `kv`). A change to or from `log`, or of the partition of a log, plans `drop_schema` and `create_schema`. |
 | `ChangeAddField` (`"add_field"`) | Optional, or `Required` with a `Default` | `Required` with no `Default` |
 | `ChangeDropField` (`"drop_field"`) | Never | Always (drops column and stored values) |
 | `ChangeAlterField` (`"alter_field"`) | Relaxing `Required`, changing `Default` or `Description` | Changing `Kind`, or adding `Required` without a `Default` |
 | `ChangeRenameField` (`"rename_field"`) | `RenamedFrom` matches a dropped field of the same `Kind` | Never |
-| `ChangeAddIndex` (`"add_index"`) | Non-unique index (`Indexed`) | Unique index (`Unique`) on an existing schema |
+| `ChangeAddIndex` (`"add_index"`) | Non-unique index (`Indexed` or `Index`) | Unique index (`Unique` or `IdempotencyKey`) on an existing schema |
 | `ChangeDropIndex` (`"drop_index"`) | Always | Never |
 | `ChangeAddEdge` (`"add_edge"`) | `Many` edge, or optional `Single` edge | `Required` `Single` edge |
 | `ChangeDropEdge` (`"drop_edge"`) | Never | Always (drops links or FK column) |
@@ -98,6 +98,7 @@ On SQL backends (`MigrationDriver`), `plan.SQL()` contains the complete sequence
 
 - Dry runs: `store.Apply(ctx, plan, xdb.DryRun)` executes the planned DDL inside a real database transaction and rolls it back, catching data-dependent errors (such as duplicate rows blocking a new unique index) before production changes commit.
 - Statement cache invalidation: committing a migration invalidates the namespace database's prepared statement cache in `sqlstore` and resets pooled `pgxpool` connections on Postgres so subsequent queries never use stale column metadata.
+- Partitions: on SQLite, a plan names each partition table of a [log](logs.md). `Apply` returns `xdb.ErrConflict` when an append or a prune changed the partitions after the plan. Plan again.
 
 ## CLI Workflow and SQL Export
 

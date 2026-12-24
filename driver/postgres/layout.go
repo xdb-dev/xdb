@@ -23,6 +23,7 @@ type layout struct {
 	schema  string // bare schema name
 	table   string // quoted table name
 	kv      bool
+	log     bool
 	columns []column // declared fields in name order, then single edges
 	byAttr  map[string]column
 }
@@ -34,6 +35,7 @@ func newLayout(def xdb.SchemaDef) *layout {
 		schema: schema,
 		table:  quoteIdent(schema),
 		kv:     sqlstore.UsesKV(def),
+		log:    def.Mode() == xdb.ModeLog,
 		byAttr: map[string]column{},
 	}
 	if l.kv {
@@ -68,24 +70,40 @@ func (l *layout) addColumn(c column) {
 }
 
 // selectList returns the column list of a full row read:
-// id, columns..., _version, _updated, each prefixed with alias.
+// id, columns..., _version, _updated, each prefixed with alias. The list of a
+// log is seq, columns..., _ts.
 func (l *layout) selectList(alias string) []string {
 	p := prefix(alias)
 
-	cols := []string{p + "id"}
+	key := "id"
+	if l.log {
+		key = "seq"
+	}
+
+	cols := []string{p + key}
 	for _, c := range l.columns {
 		cols = append(cols, p+c.name)
 	}
-	cols = append(cols, p+"_version", p+"_updated")
-	return cols
+	if l.log {
+		return append(cols, p+"_ts")
+	}
+	return append(cols, p+"_version", p+"_updated")
 }
 
 // rowDest returns the scan destinations of [layout.selectList]. A JSON
 // column scans as its raw text, any other column as the Go value of pgx.
 func (l *layout) rowDest() []any {
-	dest := []any{new(string)}
+	var key any = new(string)
+	if l.log {
+		key = new(int64)
+	}
+
+	dest := []any{key}
 	for _, c := range l.columns {
 		dest = append(dest, columnDest(c.kind))
+	}
+	if l.log {
+		return append(dest, new(time.Time))
 	}
 	return append(dest, new(int64), new(time.Time))
 }
@@ -108,6 +126,10 @@ func (l *layout) resolver(alias string) fieldResolver {
 	p := prefix(alias)
 
 	return func(field string) (string, xdb.Kind, bool) {
+		if l.log {
+			return l.resolveLog(p, field)
+		}
+
 		switch field {
 		case "id":
 			return p + "id", xdb.String, true
@@ -127,6 +149,21 @@ func (l *layout) resolver(alias string) fieldResolver {
 // nullable reports whether the column of an order field can hold NULL.
 func (l *layout) nullable(field string) bool {
 	return l.byAttr[field].null
+}
+
+// resolveLog resolves a field of a log. The record ID is the text of seq.
+func (l *layout) resolveLog(p, field string) (string, xdb.Kind, bool) {
+	switch field {
+	case "id":
+		return "(" + p + "seq::text COLLATE \"C\")", xdb.String, true
+	case "seq":
+		return p + "seq", xdb.Int, true
+	case "_ts":
+		return p + "_ts", xdb.Time, true
+	}
+
+	c, ok := l.byAttr[field]
+	return p + c.name, c.kind, ok
 }
 
 // edgesTable returns the quoted name of the many edges table of schema.

@@ -90,7 +90,7 @@ An unknown field, a wrong kind, or a repeated alias returns `xdb.ErrInvalidArgum
 
 ## Rollups
 
-A rollup is a table that a strict schema keeps next to its records:
+A rollup is a table that a strict schema or a [log](logs.md) keeps next to its records:
 
 ```go
 views := xdb.Schema("views",
@@ -134,11 +134,15 @@ Rules:
 | Mode | Table Contents | Read by `Aggregate` |
 | ---- | -------------- | ------------------- |
 | `xdb.RollupOnWrite` (`"on_write"`, default) | Updated in each write transaction | Yes |
-| `xdb.RollupOnCompact` (`"on_compact"`) | Created empty and left to the compaction of the backend. SQLite and Postgres do not fill it | No |
+| `xdb.RollupOnCompact` (`"on_compact"`) | Created empty. `Store.Compact` computes it from the records of a [log](logs.md) | No |
+
+`Aggregate` does not read an `on_compact` rollup, because it lags behind the records. Query its table with SQL. No operation fills an `on_compact` rollup of a strict schema.
 
 ### Write Cost
 
 A new record costs one lookup and one `INSERT ... ON CONFLICT DO UPDATE` per rollup. A change or delete of a stored record also computes its old group again from the records, because a minimum or maximum cannot be reversed. Index the first group field of a rollup when records change often.
+
+An append to a [log](logs.md) costs one upsert per rollup, because its records are always new. A prune with only a `BeforeTime` cutoff that starts a `_ts` bucket of the rollup deletes the old rollup rows. Any other prune that removes records computes the rollup again from all the records that are left.
 
 On Postgres, writers of a schema with an `on_write` rollup take a transactional advisory lock, so they run one at a time. SQLite has one writer already.
 
@@ -174,6 +178,8 @@ A `--group` item is `field`, `alias:field`, or `interval:field`. A `--metric` it
 - [Filters](filters.md): Operators and JSON paths
 
 - [Schemas](schemas.md): Fields, edges, and rollup declarations
+
+- [Logs](logs.md): Append-only records with `seq` and `_ts`
 
 - [Migrations](migrations.md): `add_rollup` and `drop_rollup`
 

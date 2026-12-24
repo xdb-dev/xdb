@@ -84,8 +84,8 @@ func resolveOptions(opts []Option) Options {
 const timePrecision = time.Microsecond
 
 // Driver implements [xdb.Driver], [xdb.TxDriver], [xdb.WalkDriver],
-// [xdb.MigrationDriver], and [xdb.WatchDriver] over native pgx pools, one
-// pool per namespace database.
+// [xdb.MigrationDriver], [xdb.WatchDriver], and [xdb.LogDriver] over native
+// pgx pools, one pool per namespace database.
 //
 // Every repeated query runs as a server-side prepared statement that its
 // connection caches. A write runs in one transaction, and sends its
@@ -291,9 +291,29 @@ func (s *Driver) ListNamespaces(ctx context.Context) ([]string, error) {
 	return s.d.ListNamespaces(ctx)
 }
 
-// Watch streams the change events of scope. See the package doc.
+// Watch streams the change events of scope. A scope in an [xdb.ModeLog] schema
+// streams the records of the log from its own table, and [xdb.IncludeLogs]
+// merges those of every log into the events of a namespace. See the package
+// doc.
 func (s *Driver) Watch(ctx context.Context, scope xdb.URI, opts xdb.WatchOptions) iter.Seq2[xdb.Event, error] {
-	return s.d.Watch(ctx, scope, opts)
+	if opts.IncludeLogs && scope.Schema() == "" {
+		return s.watchMerged(ctx, scope, opts)
+	}
+	return func(yield func(xdb.Event, error) bool) {
+		isLog, err := s.watchesLog(ctx, scope)
+		if err != nil {
+			if ctx.Err() == nil {
+				yield(xdb.Event{}, err)
+			}
+			return
+		}
+
+		events := s.d.Watch(ctx, scope, opts)
+		if isLog {
+			events = s.watchLog(ctx, scope, opts)
+		}
+		events(yield)
+	}
 }
 
 // pool returns the initialized pool of namespace ns.
@@ -593,4 +613,5 @@ var (
 	_ xdb.WatchDriver      = (*Driver)(nil)
 	_ xdb.BatchGetDriver   = (*Driver)(nil)
 	_ xdb.BatchWriteDriver = (*Driver)(nil)
+	_ xdb.LogDriver        = (*Driver)(nil)
 )

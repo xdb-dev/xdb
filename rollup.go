@@ -15,8 +15,9 @@ const (
 	// it always agrees with the records (default).
 	RollupOnWrite RollupMode = "on_write"
 
-	// RollupOnCompact leaves the rollup to the compaction of the backend.
-	// Queries do not read it, because it lags behind the records.
+	// RollupOnCompact fills the rollup of a [ModeLog] schema only in
+	// [Store.Compact]. [Store.Aggregate] does not read it, because it lags
+	// behind the records. Read its table with SQL.
 	RollupOnCompact RollupMode = "on_compact"
 )
 
@@ -79,7 +80,7 @@ type rollupDecl struct {
 
 func (o rollupDecl) applySchema(d *SchemaDef) { d.rollups[o.name] = o.def }
 
-// Rollup declares a pre-aggregated table of a [ModeStrict] schema. SQL backends
+// Rollup declares a pre-aggregated table of a [ModeStrict] or [ModeLog] schema. SQL backends
 // store it in <schema>_rollup_<name>, with one column for each alias, and
 // [Store.Aggregate] reads it when it can answer a query:
 //

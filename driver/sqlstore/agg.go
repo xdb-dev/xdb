@@ -336,7 +336,13 @@ func (s *Store) CountRecords(ctx context.Context, uri xdb.URI, opts xdb.ListOpti
 		page, err := s.kvList(ctx, q, l, uri.NS(), xdb.ListOptions{Filter: opts.Filter, Limit: 1})
 		return int64(page.Total()), err
 	}
-	return s.analytics().Count(ctx, sqlQuerier{s: s, q: q}, l.analyticsTable(), opts.Filter)
+
+	var n int64
+	err = s.readLog(ctx, q, l, uri.NS(), filterBounds(opts.Filter), func(q execer, l *layout) error {
+		n, err = s.analytics().Count(ctx, sqlQuerier{s: s, q: q}, l.analyticsTable(), opts.Filter)
+		return err
+	})
+	return n, err
 }
 
 // AggregateRecords aggregates the records of the schema at uri in SQL. It
@@ -356,7 +362,13 @@ func (s *Store) AggregateRecords(ctx context.Context, uri xdb.URI, opts xdb.AggO
 		}
 		return opts.Evaluate(page.All())
 	}
-	return s.analytics().Aggregate(ctx, sqlQuerier{s: s, q: q}, l.analyticsTable(), opts)
+
+	var rows []xdb.Row
+	err = s.readLog(ctx, q, l, uri.NS(), filterBounds(opts.Filter), func(q execer, l *layout) error {
+		rows, err = s.analytics().Aggregate(ctx, sqlQuerier{s: s, q: q}, l.analyticsTable(), opts)
+		return err
+	})
+	return rows, err
 }
 
 // readTable returns the query handle and layout for a read of the schema at

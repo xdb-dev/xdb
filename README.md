@@ -198,8 +198,8 @@ Output defaults to a table on a terminal and JSON on a pipe. Pass `-o json`, `-o
 | `xdb unlink`         | Remove a directed edge                                              |
 | `xdb links`          | List outbound links or inbound backlinks (`--in`, `--include-records`) |
 | `xdb walk`           | Traverse an edge across multiple hops (`--depth N`)                 |
-| `xdb watch`          | Stream NDJSON change events from a stateless cursor (`--since`, `--filter`) |
-| `xdb batch`          | Execute NDJSON `put`, `patch`, `delete`, `link`, `unlink` atomically |
+| `xdb watch`          | Stream NDJSON change events from a stateless cursor (`--since`, `--filter`, `--include-logs`) |
+| `xdb batch`          | Execute NDJSON `put`, `patch`, `append`, `delete`, `link`, `unlink` atomically |
 | `xdb describe`       | Inspect commands, types, filters, errors, batch ops, or a live schema |
 
 ## Repository Layout

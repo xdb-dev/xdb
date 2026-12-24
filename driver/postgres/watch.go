@@ -110,11 +110,7 @@ func (d *dialect) watch(
 	if err != nil {
 		return err
 	}
-	defer func() {
-		closeCtx, cancel := context.WithTimeout(context.Background(), closeTimeout)
-		defer cancel()
-		_ = conn.Close(closeCtx)
-	}()
+	defer closeConn(conn)
 
 	w := &watcher{
 		conn:   conn,
@@ -135,16 +131,8 @@ func (d *dialect) watch(
 	}
 
 	for {
-		waitCtx, cancel := context.WithTimeout(ctx, d.pollInterval())
-		_, err := conn.WaitForNotification(waitCtx)
-		cancel()
-
-		if ctx.Err() != nil {
-			return nil
-		}
-		timedOut := errors.Is(err, context.DeadlineExceeded) || pgconn.Timeout(err)
-		if err != nil && !timedOut {
-			return fmt.Errorf("postgres: watch: %w", err)
+		if err := d.wait(ctx, conn); err != nil || ctx.Err() != nil {
+			return err
 		}
 
 		hi, err := w.snapshot(ctx)
@@ -157,6 +145,25 @@ func (d *dialect) watch(
 		}
 		lo = hi
 	}
+}
+
+// wait returns after a notification on conn, or after the poll interval.
+func (d *dialect) wait(ctx context.Context, conn *pgx.Conn) error {
+	waitCtx, cancel := context.WithTimeout(ctx, d.pollInterval())
+	defer cancel()
+
+	_, err := conn.WaitForNotification(waitCtx)
+	timedOut := errors.Is(err, context.DeadlineExceeded) || pgconn.Timeout(err)
+	if err == nil || timedOut || ctx.Err() != nil {
+		return nil
+	}
+	return fmt.Errorf("postgres: watch: %w", err)
+}
+
+func closeConn(conn *pgx.Conn) {
+	ctx, cancel := context.WithTimeout(context.Background(), closeTimeout)
+	defer cancel()
+	_ = conn.Close(ctx)
 }
 
 func (d *dialect) pollInterval() time.Duration {

@@ -27,6 +27,9 @@ const dsnEnv = "XDB_TEST_POSTGRES_DSN"
 // suiteOptions are the limits of Postgres for the conformance suite.
 var suiteOptions = drivertest.SuiteOptions{
 	TimePrecision: time.Microsecond,
+	SetClock: func(drv xdb.Driver, now func() time.Time) {
+		drv.(*Driver).now = now
+	},
 }
 
 func TestConformance(t *testing.T) {

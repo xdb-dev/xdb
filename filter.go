@@ -538,7 +538,8 @@ func truthOf(b bool) truth {
 // comparison with a missing or null attribute is unknown, $not of unknown is
 // unknown, and only a true result matches. Only is_null tests for a missing
 // attribute. The system fields id, _version, and _updated resolve to the
-// record ID, version, and update time when rec has no attribute of that name.
+// record ID, version, and update time when rec has no attribute of that name,
+// and seq and _ts resolve to the stamped values of a [ModeLog] record.
 // Any other dotted field, such as "props.utm_source", reads the value at that
 // path inside a [JSON] attribute, as [Value.JSONPath] does.
 // A string operand compared with a time attribute is parsed as RFC 3339, and
@@ -714,7 +715,7 @@ func lookupFilterAttr(rec Record, field string) (Value, bool) {
 			return TimeVal(rec.Updated()), true
 		}
 	}
-	return Value{}, false
+	return logField(rec, field)
 }
 
 // compareValues orders a against b. It reports false when the kinds cannot be

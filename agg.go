@@ -490,13 +490,8 @@ type aggField struct {
 // [Single] edge, or a path into a [JSON] field. A [ModeKV] schema accepts any
 // attribute name.
 func aggFieldOf(def SchemaDef, field string) (aggField, bool) {
-	switch field {
-	case "id":
-		return aggField{kind: String}, true
-	case "_version":
-		return aggField{kind: Int}, true
-	case "_updated":
-		return aggField{kind: Time}, true
+	if kind, ok := systemField(def, field); ok {
+		return aggField{kind: kind}, true
 	}
 
 	if def.Mode() == ModeKV {
@@ -516,6 +511,26 @@ func aggFieldOf(def SchemaDef, field string) (aggField, bool) {
 	f, ok := def.Field(attr)
 	isPath := ok && f.Kind() == JSON
 	return aggField{kind: JSON, isPath: isPath}, isPath
+}
+
+// systemField returns the kind of a field that the store sets on every record
+// of def: seq and _ts in a [ModeLog] schema, _version and _updated in any
+// other, and id in both.
+func systemField(def SchemaDef, field string) (Kind, bool) {
+	isLog := def.Mode() == ModeLog
+	switch field {
+	case "id":
+		return String, true
+	case "_version":
+		return Int, !isLog
+	case "_updated":
+		return Time, !isLog
+	case seqField:
+		return Int, isLog
+	case tsField:
+		return Time, isLog
+	}
+	return KindNull, false
 }
 
 // checkGroup returns the problem with g on def, or "".

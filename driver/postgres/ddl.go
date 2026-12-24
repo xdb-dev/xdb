@@ -85,6 +85,7 @@ type ddlGen struct {
 	name  string // bare schema name
 	table string // quoted table name
 	kv    bool
+	log   bool
 }
 
 func newDDLGen(d *dialect, def xdb.SchemaDef) *ddlGen {
@@ -95,6 +96,7 @@ func newDDLGen(d *dialect, def xdb.SchemaDef) *ddlGen {
 		name:  name,
 		table: quoteIdent(name),
 		kv:    sqlstore.UsesKV(def),
+		log:   def.Mode() == xdb.ModeLog,
 	}
 }
 
@@ -105,6 +107,9 @@ func (g *ddlGen) createSchema() ([]string, error) {
 		stmts := []string{"CREATE TABLE " + g.table + " (\n" + g.kvColumns() + "\n)"}
 		stmts = append(stmts, g.tableComment()...)
 		return append(stmts, g.edgesTable()...), nil
+	}
+	if g.log {
+		return g.createLog()
 	}
 
 	cols, err := g.columns()
@@ -139,6 +144,46 @@ func (g *ddlGen) createSchema() ([]string, error) {
 	return append(stmts, g.edgesTable()...), nil
 }
 
+// createLog creates the sequence and the table of a log, and its row in
+// [logsTable]. The sequence belongs to the seq column, so it goes with the
+// table.
+func (g *ddlGen) createLog() ([]string, error) {
+	cols, err := g.columns()
+	if err != nil {
+		return nil, err
+	}
+
+	seq := quoteIdent(objectName(g.name + "_seq"))
+	part, partitioned := g.def.Partition()
+	key, suffix := "(seq)", ""
+	if partitioned {
+		key = "(_ts, seq)"
+		suffix = " PARTITION BY RANGE (" + quoteIdent(part.Field()) + ")"
+	}
+
+	stmts := []string{
+		"CREATE SEQUENCE " + seq,
+		"CREATE TABLE " + g.table + " (\n" +
+			"  seq BIGINT NOT NULL DEFAULT nextval(" + quoteLiteral(seq) + "),\n" +
+			cols +
+			"  _ts TIMESTAMPTZ NOT NULL,\n" +
+			"  PRIMARY KEY " + key + "\n" +
+			")" + suffix,
+		"ALTER SEQUENCE " + seq + " OWNED BY " + g.table + ".seq",
+	}
+	if partitioned {
+		stmts = append(stmts, g.createIndex(seqIndex, []string{"seq"}, false))
+	}
+	stmts = append(stmts, g.indexes()...)
+	stmts = append(stmts, g.tableComment()...)
+	for name, f := range g.def.Fields() {
+		if f.Description() != "" {
+			stmts = append(stmts, g.columnComment(name, f))
+		}
+	}
+	return append(stmts, "INSERT INTO "+logsTable+" (schema) VALUES ("+quoteLiteral(g.name)+")"), nil
+}
+
 // dropSchema drops the tables of the current schema. CASCADE drops the
 // foreign keys of other tables that point to it; their columns keep the
 // xdb:ref comment, so that a new table of the same name attaches them again.
@@ -147,10 +192,17 @@ func (g *ddlGen) dropSchema() []string {
 	if sqlstore.HasEdgesTable(g.def) {
 		stmts = append(stmts, "DROP TABLE IF EXISTS "+g.edges())
 	}
+	if g.log {
+		stmts = append(stmts, "DELETE FROM "+logsTable+" WHERE schema = "+quoteLiteral(g.name))
+	}
 	return append(stmts, "DROP TABLE IF EXISTS "+g.table+" CASCADE")
 }
 
 func (g *ddlGen) alterSchema() ([]string, error) {
+	if g.log {
+		return []string{g.tableCommentOrNull()}, nil
+	}
+
 	stmts, err := g.conform()
 	if err != nil {
 		return nil, err
@@ -244,11 +296,19 @@ func (g *ddlGen) alterField(name string) ([]string, error) {
 }
 
 func (g *ddlGen) addIndex(name string) ([]string, error) {
-	f, err := g.field(name)
-	if err != nil {
-		return nil, err
+	if f, ok := g.def.Field(name); ok {
+		return []string{g.indexStmt(name, f)}, nil
 	}
-	return []string{g.indexStmt(name, f)}, nil
+	if name == xdb.IdempotencyIndex {
+		return []string{g.keyIndex()}, nil
+	}
+
+	for cols := range g.def.Indexes() {
+		if strings.Join(cols, ",") == name {
+			return []string{g.compoundIndex(cols)}, nil
+		}
+	}
+	return nil, invalidArg("postgres: schema %s has no index %q", g.name, name)
 }
 
 // --- Edges ---
@@ -612,15 +672,49 @@ func (g *ddlGen) indexes() []string {
 			stmts = append(stmts, g.indexStmt(name, f))
 		}
 	}
+	for cols := range g.def.Indexes() {
+		stmts = append(stmts, g.compoundIndex(cols))
+	}
+	if g.def.IdempotencyKey() != "" {
+		stmts = append(stmts, g.keyIndex())
+	}
 	return stmts
 }
-
 func (g *ddlGen) indexStmt(name string, f xdb.FieldDef) string {
+	return g.createIndex(name, []string{quoteIdent(name)}, f.Unique())
+}
+
+// compoundIndex returns the index over cols declared with [xdb.Index]. A dot
+// path indexes the text of its value, with the expression that a string filter
+// on the path compiles to.
+func (g *ddlGen) compoundIndex(cols []string) string {
+	exprs := make([]string, len(cols))
+	for i, col := range cols {
+		exprs[i] = quoteIdent(col)
+		if root, path, isPath := strings.Cut(col, "."); isPath {
+			exprs[i] = g.d.JSONExtractExpr(quoteIdent(root), strings.Split(path, "."), xdb.String)
+		}
+	}
+	return g.createIndex(strings.Join(cols, ","), exprs, false)
+}
+
+// keyIndex returns the unique index of the idempotency key. A unique index of
+// a partitioned table must include the partition field, so an append also
+// looks for the key in every partition.
+func (g *ddlGen) keyIndex() string {
+	exprs := []string{quoteIdent(g.def.IdempotencyKey())}
+	if part, partitioned := g.def.Partition(); partitioned {
+		exprs = append(exprs, quoteIdent(part.Field()))
+	}
+	return g.createIndex(xdb.IdempotencyIndex, exprs, true)
+}
+
+func (g *ddlGen) createIndex(name string, exprs []string, unique bool) string {
 	create := "CREATE INDEX"
-	if f.Unique() {
+	if unique {
 		create = "CREATE UNIQUE INDEX"
 	}
-	return create + " IF NOT EXISTS " + g.index(name) + " ON " + g.table + " (" + quoteIdent(name) + ")"
+	return create + " IF NOT EXISTS " + g.index(name) + " ON " + g.table + " (" + strings.Join(exprs, ", ") + ")"
 }
 
 func (g *ddlGen) tableComment() []string {

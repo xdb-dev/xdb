@@ -67,6 +67,9 @@ func (s *Driver) GetField(ctx context.Context, uri xdb.URI) (xdb.Value, error) {
 	if l.kv {
 		return s.kvField(ctx, q, l, uri)
 	}
+	if l.log {
+		return s.logField(ctx, q, l, uri)
+	}
 	return s.rowField(ctx, q, l, uri)
 }
 
@@ -88,6 +91,9 @@ func (s *Driver) ListRecords(ctx context.Context, uri xdb.URI, opts xdb.ListOpti
 
 	if l.kv {
 		return s.kvList(ctx, q, l, uri.NS(), opts)
+	}
+	if l.log {
+		opts.OrderBy = logOrder(opts.OrderBy)
 	}
 	return s.rowList(ctx, q, l, uri.NS(), opts)
 }
@@ -351,12 +357,14 @@ func queueExists(b *pgx.Batch, l *layout, id string, exists *bool) {
 	})
 }
 
-// readRecord reads the record at uri from its column or KV table.
+// readRecord reads the record at uri from its column, KV, or log table.
 func (s *Driver) readRecord(ctx context.Context, q querier, l *layout, uri xdb.URI) (xdb.Record, error) {
 	if l.kv {
 		return s.kvRead(ctx, q, l, uri)
 	}
-
+	if l.log {
+		return s.readLogRecord(ctx, q, l, uri)
+	}
 	dest := l.rowDest()
 	err := q.QueryRow(ctx, rowSQL(l), uri.ID()).Scan(dest...)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -523,7 +531,13 @@ func (s *Driver) readMany(ctx context.Context, q querier, ns string, uris []xdb.
 
 		query := "SELECT " + strings.Join(l.selectList(""), ", ") +
 			" FROM " + l.table + " WHERE id = ANY($1)"
-		b.Queue(query, ids).Query(func(rows pgx.Rows) error {
+		var keys any = ids
+		if l.log {
+			query = l.logSelect() + " WHERE seq = ANY($1)"
+			keys = parseSeqs(ids)
+		}
+
+		b.Queue(query, keys).Query(func(rows pgx.Rows) error {
 			for rows.Next() {
 				dest := l.rowDest()
 				if err := rows.Scan(dest...); err != nil {
@@ -551,8 +565,6 @@ func (s *Driver) readMany(ctx context.Context, q querier, ns string, uris []xdb.
 // decodeRow decodes a row scanned into [layout.rowDest] into a record in
 // namespace ns.
 func (s *Driver) decodeRow(l *layout, ns string, dest []any) (xdb.Record, error) {
-	id := *dest[0].(*string)
-
 	var attrs []xdb.AttrValue
 	i := 1
 	for _, c := range l.columns {
@@ -573,6 +585,11 @@ func (s *Driver) decodeRow(l *layout, ns string, dest []any) (xdb.Record, error)
 		attrs = append(attrs, av)
 	}
 
+	if l.log {
+		return decodeLogRow(l, ns, dest[0], dest[i], attrs)
+	}
+
+	id := *dest[0].(*string)
 	version := *dest[i].(*int64)
 	updated := dest[i+1].(*time.Time).UTC()
 

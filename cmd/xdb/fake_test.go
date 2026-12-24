@@ -23,6 +23,7 @@ type fakeDriver struct {
 	records map[string]xdb.Record
 	links   map[string]xdb.Link
 	events  []xdb.Event
+	watched xdb.WatchOptions // of the last Watch
 	now     time.Time
 }
 
@@ -395,6 +396,7 @@ func (f *fakeDriver) Tx(_ context.Context, _ string, fn func(tx xdb.Driver) erro
 func (f *fakeDriver) Watch(_ context.Context, _ xdb.URI, opts xdb.WatchOptions) iter.Seq2[xdb.Event, error] {
 	f.mu.Lock()
 	events := slices.Clone(f.events)
+	f.watched = opts
 	f.mu.Unlock()
 
 	return func(yield func(xdb.Event, error) bool) {

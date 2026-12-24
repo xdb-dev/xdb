@@ -57,8 +57,10 @@ type column struct {
 // layout maps the attributes of one schema to its physical table.
 type layout struct {
 	def        xdb.SchemaDef
-	table      string
+	name       string // schema name
+	table      string // table name, or a subquery over the partitions of a log
 	kv         bool
+	log        bool
 	columns    []column // declared fields in name order, then single edges
 	byAttr     map[string]column
 	selectCols []string // cached selectList("")
@@ -68,8 +70,10 @@ type layout struct {
 func newLayout(def xdb.SchemaDef) *layout {
 	l := &layout{
 		def:    def,
+		name:   def.URI().Schema(),
 		table:  def.URI().Schema(),
 		kv:     UsesKV(def),
+		log:    def.Mode() == xdb.ModeLog,
 		byAttr: map[string]column{},
 	}
 	if l.kv {
@@ -106,7 +110,8 @@ func (l *layout) addColumn(c column) {
 }
 
 // selectList returns the column list of a full row read:
-// id, columns..., _version, _updated, each prefixed with alias.
+// id, columns..., _version, _updated, each prefixed with alias. The list of a
+// log is seq, columns..., _ts.
 func (l *layout) selectList(alias string) []string {
 	if alias == "" && len(l.selectCols) > 0 {
 		return l.selectCols
@@ -118,23 +123,39 @@ func (l *layout) buildSelectList(alias string) []string {
 	p := prefix(alias)
 
 	cols := make([]string, 0, len(l.columns)+3)
-	cols = append(cols, p+"id")
+	if l.log {
+		cols = append(cols, p+"seq")
+	} else {
+		cols = append(cols, p+"id")
+	}
 	for _, c := range l.columns {
 		cols = append(cols, p+c.name)
 	}
-	cols = append(cols, p+"_version", p+"_updated")
-	return cols
+	if l.log {
+		return append(cols, p+"_ts")
+	}
+	return append(cols, p+"_version", p+"_updated")
 }
 
 // FieldResolver maps a filter or order field to a SQL column expression and
 // the kind of its values.
 type FieldResolver func(field string) (expr string, kind xdb.Kind, ok bool)
 
+// partitioned reports whether l is a log with time partitions.
+func (l *layout) partitioned() bool {
+	_, ok := l.def.Partition()
+	return ok
+}
+
 // resolver returns the [FieldResolver] of l for columns prefixed with alias.
 func (l *layout) resolver(alias string) FieldResolver {
 	p := prefix(alias)
 
 	return func(field string) (string, xdb.Kind, bool) {
+		if l.log {
+			return l.resolveLog(p, field)
+		}
+
 		switch field {
 		case "id":
 			return p + "id", xdb.String, true
@@ -154,6 +175,21 @@ func (l *layout) resolver(alias string) FieldResolver {
 // nullable reports whether the column of an order field can hold NULL.
 func (l *layout) nullable(field string) bool {
 	return l.byAttr[field].null
+}
+
+// resolveLog resolves a field of a log. The record ID is the text of seq.
+func (l *layout) resolveLog(p, field string) (string, xdb.Kind, bool) {
+	switch field {
+	case "id":
+		return "CAST(" + p + "seq AS TEXT)", xdb.String, true
+	case "seq":
+		return p + "seq", xdb.Int, true
+	case "_ts":
+		return p + "_ts", xdb.Time, true
+	}
+
+	c, ok := l.byAttr[field]
+	return p + c.name, c.kind, ok
 }
 
 func prefix(alias string) string {

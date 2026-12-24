@@ -86,6 +86,9 @@ func invalidArg(format string, args ...any) error {
 // [recordFromJSON] skips.
 var metaKeys = []string{"_uri", "_version", "_updated"}
 
+// logMetaKeys are the metadata keys of a log record.
+var logMetaKeys = []string{"_uri", "seq", "_ts"}
+
 // decodeObject decodes data as one JSON object.
 func decodeObject(data []byte) (map[string]json.RawMessage, error) {
 	trimmed := bytes.TrimSpace(data)
@@ -121,24 +124,43 @@ func lookupSchema(ctx context.Context, store *xdb.Store, uri xdb.URI) (*xdb.Sche
 // declared on def decodes as its field kind, and a single edge as a record
 // ID string. Keys on a KV schema infer their kind from the JSON value.
 func recordFromJSON(uri string, data []byte, def *xdb.SchemaDef) (xdb.Record, error) {
-	obj, err := decodeObject(data)
+	attrs, err := attrsFromJSON(data, def, metaKeys)
 	if err != nil {
 		return xdb.Record{}, err
+	}
+	return xdb.NewRecord(uri, attrs...)
+}
+
+// entryFromJSON builds a record to append to the log def. It decodes data as
+// [recordFromJSON] does.
+func entryFromJSON(data []byte, def *xdb.SchemaDef) (xdb.Record, error) {
+	attrs, err := attrsFromJSON(data, def, logMetaKeys)
+	if err != nil {
+		return xdb.Record{}, err
+	}
+	return xdb.NewEntry(attrs...)
+}
+
+// attrsFromJSON decodes the keys of the JSON object data, except those in
+// skip.
+func attrsFromJSON(data []byte, def *xdb.SchemaDef, skip []string) ([]xdb.AttrPair, error) {
+	obj, err := decodeObject(data)
+	if err != nil {
+		return nil, err
 	}
 
 	attrs := make([]xdb.AttrPair, 0, len(obj))
 	for name, raw := range obj {
-		if slices.Contains(metaKeys, name) {
+		if slices.Contains(skip, name) {
 			continue
 		}
-
 		v, err := attrValue(def, name, raw)
 		if err != nil {
-			return xdb.Record{}, err
+			return nil, err
 		}
 		attrs = append(attrs, xdb.Attr(name, v))
 	}
-	return xdb.NewRecord(uri, attrs...)
+	return attrs, nil
 }
 
 // propsFromJSON decodes the edge properties in data. Each value infers its

@@ -30,6 +30,11 @@ type SuiteOptions struct {
 
 	// WatchTimeout bounds each wait for a watch event. Zero means 10 seconds.
 	WatchTimeout time.Duration
+
+	// SetClock replaces the clock that drv stamps records with. The suite uses
+	// it to append to several time partitions of a [xdb.ModeLog] schema, and
+	// skips those subtests when it is nil.
+	SetClock func(drv xdb.Driver, now func() time.Time)
 }
 
 const defaultWatchTimeout = 10 * time.Second
@@ -78,6 +83,8 @@ func RunWithOptions(t *testing.T, newDriver Factory, opts SuiteOptions) {
 		{"Tx", h.testTx},
 		{"Migrations", h.testMigrations},
 		{"Watch", h.testWatch},
+		{"WatchLogs", h.testWatchLogs},
+		{"Logs", h.testLogs},
 		{"Collection", h.testCollection},
 		{"Concurrency", h.testConcurrency},
 	}

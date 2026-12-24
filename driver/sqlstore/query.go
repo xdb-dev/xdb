@@ -282,11 +282,14 @@ func invalidFilter(format string, args ...any) error {
 
 // compileOrder compiles order fields ("-" prefix for descending) into an
 // ORDER BY list. It appends "id ASC" as the tiebreaker unless id is ordered.
+// The tiebreaker of a log is seq.
+//
 // NULL sorts below every value, as in SQLite and [SortedPage]. The list says so,
 // because [Keyset] depends on it and the default differs between databases.
 // Errors match [xdb.ErrInvalidArgument].
 func compileOrder(order []string, resolve FieldResolver) (string, error) {
-	idExpr, _, _ := resolve("id")
+	last := tiebreaker(resolve)
+	idExpr, _, _ := resolve(last)
 
 	var parts []string
 	hasID := false
@@ -309,13 +312,22 @@ func compileOrder(order []string, resolve FieldResolver) (string, error) {
 			dir += nulls
 		}
 		parts = append(parts, expr+dir)
-		hasID = hasID || field == "id"
+		hasID = hasID || field == last
 	}
 
 	if !hasID {
 		parts = append(parts, idExpr+" ASC")
 	}
 	return strings.Join(parts, ", "), nil
+}
+
+// tiebreaker returns the unique field that completes every order: seq in a
+// log, the only schema with a _ts column, and id in any other.
+func tiebreaker(resolve FieldResolver) string {
+	if _, kind, ok := resolve("_ts"); ok && kind == xdb.Time {
+		return "seq"
+	}
+	return "id"
 }
 
 // orderTerm is one parsed order field.

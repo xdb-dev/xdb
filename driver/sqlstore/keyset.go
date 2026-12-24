@@ -175,7 +175,8 @@ func decodeCursorValue(cv cursorValue) (xdb.Value, error) {
 }
 
 // Keyset compiles a [Cursor] to the SQL condition that selects the rows
-// after it, in the order of the list with id as the last field.
+// after it, in the order of the list with id as the last field. The last field
+// of a log is seq.
 type Keyset struct {
 	Cursor   Cursor
 	Resolve  func(field string) (expr string, kind xdb.Kind, ok bool)
@@ -261,7 +262,7 @@ func (c keysetColumn) op() string {
 	return ">"
 }
 
-// columns returns the sort columns up to id, which is unique.
+// columns returns the sort columns up to the unique tiebreaker.
 func (k Keyset) columns() ([]keysetColumn, error) {
 	var cols []keysetColumn
 	add := func(field string, desc bool, val xdb.Value) error {
@@ -286,16 +287,26 @@ func (k Keyset) columns() ([]keysetColumn, error) {
 		return nil
 	}
 
+	last := tiebreaker(k.Resolve)
 	for i, raw := range k.Cursor.Order {
 		field, desc := strings.CutPrefix(raw, "-")
 		if err := add(field, desc, k.Cursor.Key[i]); err != nil {
 			return nil, err
 		}
-		if field == "id" {
+		if field == last {
 			return cols, nil
 		}
 	}
-	err := add("id", false, xdb.StringVal(k.Cursor.ID))
+
+	id := xdb.StringVal(k.Cursor.ID)
+	if last == "seq" {
+		seq, ok := parseSeq(k.Cursor.ID)
+		if !ok {
+			return nil, invalidCursor("%q is not a log seq", k.Cursor.ID)
+		}
+		id = xdb.IntVal(seq)
+	}
+	err := add(last, false, id)
 	return cols, err
 }
 
@@ -453,6 +464,9 @@ func ScanWindows(
 // attributes of a put or the changed attributes of a patch, with the record
 // ID, version, and time of the event. Other events have no attributes, because
 // the data of a link is not record data. A nil filter matches every event.
+//
+// A watch of a log does not need MatchEvent: it reads records, which
+// [xdb.Filter.Match] accepts.
 func MatchEvent(filter *xdb.Filter, ev xdb.Event) (bool, error) {
 	if filter == nil {
 		return true, nil

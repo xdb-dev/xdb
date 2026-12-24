@@ -445,4 +445,6 @@ var (
 	_ xdb.WalkDriver      = (*Driver)(nil)
 	_ xdb.MigrationDriver = (*Driver)(nil)
 	_ xdb.WatchDriver     = (*Driver)(nil)
+	_ xdb.LogDriver       = (*Driver)(nil)
+	_ xdb.CompactDriver   = (*Driver)(nil)
 )

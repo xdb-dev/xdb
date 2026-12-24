@@ -98,3 +98,32 @@ type BatchWriteDriver interface {
 	PutRecords(ctx context.Context, recs []Record) ([]Record, error)
 	DeleteRecords(ctx context.Context, uris []URI) error
 }
+
+// LogDriver is an optional capability for backends that store [ModeLog]
+// schemas. When absent, [Store.Append] and [Store.Prune] return
+// [ErrUnsupported].
+type LogDriver interface {
+	// AppendRecords adds recs to the log at schema in one atomic write and
+	// returns them, built with [NewLogRecord], in the order of recs. The URI
+	// of each rec is the schema URI. The seq of a record is larger than the
+	// seq of every record committed before it, and is never used again. The
+	// _ts of a record is not before the _ts of any lower seq. A rec with the
+	// [IdempotencyKey] of a stored record, or of an earlier rec, returns that
+	// record.
+	AppendRecords(ctx context.Context, schema URI, recs []Record) ([]Record, error)
+
+	// PruneRecords removes the records of the log at schema that are before
+	// every cutoff of opts, and returns how many it removed.
+	PruneRecords(ctx context.Context, schema URI, opts PruneOptions) (int64, error)
+}
+
+// CompactDriver is an optional capability for backends that compact [ModeLog]
+// schemas. When absent, [Store.Compact] returns [ErrUnsupported].
+type CompactDriver interface {
+	// CompactLog computes the [RollupOnCompact] rollups of the log at schema
+	// again. With opts.ToParquet, it exports the records before
+	// opts.BeforeTime, and with opts.DropHot it removes exactly the exported
+	// ones. A driver without Parquet export returns [ErrUnsupported] and
+	// changes nothing.
+	CompactLog(ctx context.Context, schema URI, opts CompactOptions) (CompactResult, error)
+}

@@ -23,6 +23,8 @@ type Session interface {
 	Scan(ctx context.Context, uri string, opts ...ListOption) iter.Seq2[Record, error]
 	Count(ctx context.Context, uri string, opts ...ListOption) (int64, error)
 	Aggregate(ctx context.Context, uri string, opts ...AggOption) ([]Row, error)
+	Append(ctx context.Context, schemaURI string, rec Record) (Record, error)
+	AppendMany(ctx context.Context, schemaURI string, recs []Record) ([]Record, error)
 	Put(ctx context.Context, rec Record, opts ...WriteOption) (Record, error)
 	PutMany(ctx context.Context, recs []Record) ([]Record, error)
 	Patch(ctx context.Context, rec Record, opts ...WriteOption) (Record, error)
@@ -259,11 +261,14 @@ func (s *Store) applySchemaChange(
 	kind ChangeKind,
 	desired map[string]SchemaDef,
 ) error {
-	if kind == ChangeDropSchema {
-		return s.drv.DeleteSchema(ctx, URI{ns: ns, schema: name})
-	}
-
 	def, ok := desired[name]
+	if kind == ChangeDropSchema {
+		err := s.drv.DeleteSchema(ctx, URI{ns: ns, schema: name})
+		recreate := err == nil && ok
+		if !recreate {
+			return err
+		}
+	}
 	if !ok {
 		return invalidArg(ErrInvalidArgument, "", "plan changes schema %q, which it does not declare", name)
 	}
@@ -307,6 +312,9 @@ func normalizeSchemas(ns string, schemas []SchemaDef) ([]SchemaDef, error) {
 		out = append(out, inNamespace(def, ns))
 	}
 	if err := checkRollupTables(out); err != nil {
+		return nil, err
+	}
+	if err := checkLogNames(out); err != nil {
 		return nil, err
 	}
 	return out, nil
@@ -510,6 +518,9 @@ func (s *Store) Tx(ctx context.Context, ns string, fn func(tx *Tx) error) error 
 // delete, link, or unlink event has no attributes. Under a schema or record
 // scope, a filter on a field that the schema does not declare yields
 // [ErrInvalidFilter].
+//
+// A namespace scope skips the records of [ModeLog] schemas, unless opts has
+// [IncludeLogs].
 func (s *Store) Watch(ctx context.Context, scope string, opts ...WatchOption) iter.Seq2[Event, error] {
 	u, err := parseWatchScope(scope)
 	if err != nil {
@@ -528,6 +539,7 @@ func (s *Store) Watch(ctx context.Context, scope string, opts ...WatchOption) it
 		}
 	}
 
+	wo.IncludeLogs = wo.IncludeLogs && u.Schema() == ""
 	wo.Filter, err = resolveFilter(wo.Filter, wo.rawFilters)
 	if err != nil {
 		return errorSeq(err)
@@ -574,7 +586,7 @@ func checkFilterFields(def SchemaDef, f Filter) error {
 		_, isField := def.Field(f.field)
 		e, isEdge := def.Edge(f.field)
 		isSingle := isEdge && e.Cardinality() == Single
-		isSystem := f.field == "id" || f.field == "_version" || f.field == "_updated"
+		_, isSystem := systemField(def, f.field)
 		if !isField && !isSingle && !isSystem && !isJSONPath(def, f.field) {
 			return invalidFilter("unknown field %q", f.field)
 		}
@@ -974,6 +986,9 @@ func (o ops) delete(ctx context.Context, uri string, opts []WriteOption) error {
 	if err != nil {
 		return err
 	}
+	if err := o.checkDelete(ctx, u); err != nil {
+		return err
+	}
 	return o.drv.DeleteRecord(ctx, u, writeOptions(opts))
 }
 
@@ -994,6 +1009,12 @@ func (o ops) deleteMany(ctx context.Context, uris []string) error {
 			continue
 		}
 		seen[u] = true
+		if su := u.SchemaURI(); !seen[su] {
+			seen[su] = true
+			if err := o.checkDelete(ctx, u); err != nil {
+				return err
+			}
+		}
 		ns := u.NS()
 		if _, exists := byNS[ns]; !exists {
 			nsOrder = append(nsOrder, ns)
@@ -1032,6 +1053,9 @@ func (o ops) deleteField(ctx context.Context, uri string, opts []WriteOption) er
 
 	def, err := o.recordSchema(ctx, u.RecordURI())
 	if err != nil {
+		return err
+	}
+	if err := rejectLog(def, u.RecordURI()); err != nil {
 		return err
 	}
 	if problem := checkUnset(def, u.Attr()); problem != "" {
@@ -1507,6 +1531,10 @@ func unsupportedOp(op string) error {
 // checkPut checks a full write of rec against def. It applies the field
 // defaults and clears the stamped metadata of rec.
 func checkPut(def SchemaDef, rec Record) (Record, error) {
+	if err := rejectLog(def, rec.URI()); err != nil {
+		return Record{}, err
+	}
+
 	rec, err := withDefaults(def, rec)
 	if err != nil {
 		return Record{}, err
@@ -1523,6 +1551,10 @@ func checkPut(def SchemaDef, rec Record) (Record, error) {
 // checkPatch checks a partial write of rec against def and clears the stamped
 // metadata of rec.
 func checkPatch(def SchemaDef, rec Record) (Record, error) {
+	if err := rejectLog(def, rec.URI()); err != nil {
+		return Record{}, err
+	}
+
 	problems := checkAttrs(def, rec, true)
 	if len(problems) > 0 {
 		return Record{}, schemaViolation(rec.URI(), problems)
@@ -1565,8 +1597,8 @@ func checkAttr(def SchemaDef, name string, v Value, patch bool) string {
 	switch {
 	case isEdge && e.Cardinality() != Single:
 		return fmt.Sprintf("edge %q is a many edge: use Link and Unlink", name)
-	case !isField && !isEdge && def.Mode() == ModeStrict:
-		return fmt.Sprintf("attribute %q is not declared on strict schema %q", name, def.URI().Schema())
+	case !isField && !isEdge && def.Mode() != ModeKV:
+		return fmt.Sprintf("attribute %q is not declared on %s schema %q", name, def.Mode(), def.URI().Schema())
 	case !isField && !isEdge:
 		return ""
 	case v.IsNull() && patch:

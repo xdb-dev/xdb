@@ -106,6 +106,10 @@ type Record struct {
 	version int64
 	updated time.Time
 	attrs   map[string]Value // unexported; never mutated after construction
+
+	// Stamped on [ModeLog] records only.
+	seq int64
+	ts  time.Time
 }
 
 // NewRecord constructs an immutable [Record] at uri with the supplied

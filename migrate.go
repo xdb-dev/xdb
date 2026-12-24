@@ -118,8 +118,11 @@ func (p Plan) SQL() []string {
 // It matches schemas by name and ignores the namespace of their URIs.
 //
 // The result is sorted by schema name. Within one schema, a schema-level
-// change comes first, then field changes in field name order, then edge
-// changes in edge name order, then rollup changes in rollup name order.
+// change comes first, then dropped [Index] and [IdempotencyKey] indexes, then
+// field changes in field name order, then edge changes in edge name order,
+// then added indexes, then rollup changes in rollup name order. A change of
+// [PartitionBy], or of the mode to or from [ModeLog], drops and creates the
+// schema.
 //
 // Safe changes keep every existing record valid: create a schema, add an
 // optional field or a field with a default, add a plain index, drop an index,
@@ -127,8 +130,9 @@ func (p Plan) SQL() []string {
 // [RenamedFrom] to a field of the same kind, change a description or a
 // default, and add or drop a rollup. Destructive changes can lose data or fail on existing records:
 // drop a schema, field, or edge, change a field kind or the schema mode, add
-// Required without a default, add a unique index to an existing schema, and
-// change an edge target or cardinality.
+// Required without a default, add a unique index or an idempotency key to an
+// existing schema, change the partition, and change an edge target or
+// cardinality.
 func DiffSchemas(current, desired []SchemaDef) []Change {
 	cur := schemasByName(current)
 	want := schemasByName(desired)
@@ -161,6 +165,10 @@ func DiffSchemas(current, desired []SchemaDef) []Change {
 				destructive: true,
 			})
 		default:
+			if note := recreateNote(c, d); note != "" {
+				changes = append(changes, recreateSchema(d, note)...)
+				continue
+			}
 			changes = append(changes, diffSchema(c, d)...)
 		}
 	}
@@ -208,10 +216,12 @@ func diffSchema(cur, want SchemaDef) []Change {
 		})
 	}
 
+	dropIndexes, addIndexes := diffIndexes(cur, want)
+	changes = append(changes, dropIndexes...)
 	changes = append(changes, diffFields(cur, want)...)
 	changes = append(changes, diffEdges(cur, want)...)
-	changes = append(changes, diffRollups(cur, want)...)
-	return changes
+	changes = append(changes, addIndexes...)
+	return append(changes, diffRollups(cur, want)...)
 }
 
 // fieldRenames maps each desired field name to the current field it renames.

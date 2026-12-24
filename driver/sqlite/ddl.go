@@ -81,7 +81,11 @@ func (m migration) createSchema() ([]string, error) {
 		return append(stmts, m.edgesTable()...), nil
 	}
 
+	isLog := m.def.Mode() == xdb.ModeLog
 	cols := []string{"id TEXT NOT NULL PRIMARY KEY"}
+	if isLog {
+		cols = []string{"seq INTEGER PRIMARY KEY"}
+	}
 	var indexes []string
 
 	for name, f := range m.def.Fields() {
@@ -105,10 +109,15 @@ func (m migration) createSchema() ([]string, error) {
 		indexes = append(indexes, createIndex(m.table, col, false))
 	}
 
-	cols = append(cols,
-		"_version INTEGER NOT NULL DEFAULT 1",
-		"_updated TEXT NOT NULL",
-	)
+	if isLog {
+		cols = append(cols, "_ts TEXT NOT NULL")
+	} else {
+		cols = append(cols,
+			"_version INTEGER NOT NULL DEFAULT 1",
+			"_updated TEXT NOT NULL",
+		)
+	}
+	indexes = append(indexes, m.schemaIndexes()...)
 
 	table := "CREATE TABLE " + m.table + " (\n  " +
 		strings.Join(cols, ",\n  ") +
@@ -286,11 +295,53 @@ func (m migration) rebuildColumn(name, col, value string) []string {
 
 func (m migration) addIndex() ([]string, error) {
 	name := m.change.Target()
-	f, ok := m.def.Field(name)
-	if !ok {
-		return nil, m.missing("field")
+	if f, ok := m.def.Field(name); ok {
+		return []string{createIndex(m.table, name, f.Unique())}, nil
 	}
-	return []string{createIndex(m.table, name, f.Unique())}, nil
+	if name == xdb.IdempotencyIndex {
+		return []string{m.keyIndex()}, nil
+	}
+
+	for cols := range m.def.Indexes() {
+		if strings.Join(cols, ",") == name {
+			return []string{m.compoundIndex(cols)}, nil
+		}
+	}
+	return nil, m.missing("index")
+}
+
+// compoundIndex returns the index over cols declared with [xdb.Index]. A dot
+// path indexes the expression that a string filter on the path compiles to.
+func (m migration) compoundIndex(cols []string) string {
+	exprs := make([]string, len(cols))
+	for i, col := range cols {
+		exprs[i] = col
+		if root, path, isPath := strings.Cut(col, "."); isPath {
+			exprs[i] = m.d.JSONExtractExpr(root, strings.Split(path, "."), xdb.String)
+		}
+	}
+
+	return "CREATE INDEX IF NOT EXISTS " + indexName(m.table, strings.Join(cols, ",")) +
+		" ON " + m.table + " (" + strings.Join(exprs, ", ") + ")"
+}
+
+// keyIndex returns the unique index of the idempotency key.
+func (m migration) keyIndex() string {
+	return "CREATE UNIQUE INDEX IF NOT EXISTS " + indexName(m.table, xdb.IdempotencyIndex) +
+		" ON " + m.table + " (" + m.def.IdempotencyKey() + ")"
+}
+
+// schemaIndexes returns the indexes of def that do not belong to one field:
+// those of [xdb.Index] and [xdb.IdempotencyKey].
+func (m migration) schemaIndexes() []string {
+	stmts := make([]string, 0, 1)
+	if m.def.IdempotencyKey() != "" {
+		stmts = append(stmts, m.keyIndex())
+	}
+	for cols := range m.def.Indexes() {
+		stmts = append(stmts, m.compoundIndex(cols))
+	}
+	return stmts
 }
 
 // --- Edges ---

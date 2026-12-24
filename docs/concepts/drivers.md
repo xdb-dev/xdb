@@ -52,7 +52,7 @@ type Driver interface {
 
 ## Optional Capability Interfaces
 
-Backends implement up to seven optional interfaces detected by `Store`:
+Backends implement up to nine optional interfaces detected by `Store`:
 
 | Interface | Methods | Behavior When Absent |
 | --------- | ------- | -------------------- |
@@ -63,16 +63,18 @@ Backends implement up to seven optional interfaces detected by `Store`:
 | `xdb.BatchGetDriver` | `GetRecords(ctx, uris, opts) (map[URI]Record, error)` | `Store.GetMany` loops over `Driver.GetRecord` |
 | `xdb.BatchWriteDriver` | `PutRecords(ctx, recs)`, `DeleteRecords(ctx, uris)` | `Store.PutMany` / `DeleteMany` loop over `PutRecord` / `DeleteRecord` |
 | `xdb.AggregateDriver` | `CountRecords(ctx, uri, opts)`, `AggregateRecords(ctx, uri, opts)` | `Store.Count` reads the total of `ListRecords`; `Store.Aggregate` groups every matching record in memory |
+| `xdb.LogDriver` | `AppendRecords(ctx, schema, recs)`, `PruneRecords(ctx, schema, opts)` | `Store.Append`, `AppendMany`, and `Prune` return `xdb.ErrUnsupported` |
+| `xdb.CompactDriver` | `CompactLog(ctx, schema, opts)` | `Store.Compact` returns `xdb.ErrUnsupported` |
 
-Both `driver/sqlite` and `driver/postgres` implement `Driver` and all seven optional capabilities, and validate an in-memory schema/layout cache against `_xdb_schemas` so cross-process DDL is observed immediately.
+Both `driver/sqlite` and `driver/postgres` implement `Driver` and all nine optional capabilities, and validate an in-memory schema/layout cache against `_xdb_schemas` so cross-process DDL is observed immediately.
 
 ## Shared SQL Engine (`driver/sqlstore`)
 
-`github.com/xdb-dev/xdb/driver/sqlstore` implements `Driver`, `TxDriver`, `WalkDriver`, `MigrationDriver`, and `WatchDriver` over `database/sql` and a compact `sqlstore.Dialect` interface. Adding another relational backend such as DuckDB, libSQL, or MySQL only requires implementing `Dialect` (namespace DB lifecycle, placeholders, value encoding, string, `IN`, JSON path, and time bucket expressions, DDL generation, recursive walk SQL, and watch) and calling `sqlstore.New(dialect)`.
+`github.com/xdb-dev/xdb/driver/sqlstore` implements `Driver`, `TxDriver`, `WalkDriver`, `MigrationDriver`, `WatchDriver`, `AggregateDriver`, `LogDriver`, and `CompactDriver` (without Parquet export) over `database/sql` and a compact `sqlstore.Dialect` interface. Adding another relational backend such as DuckDB, libSQL, or MySQL only requires implementing `Dialect` (namespace DB lifecycle, placeholders, value encoding, string, `IN`, JSON path, and time bucket expressions, DDL generation, recursive walk SQL, and watch) and calling `sqlstore.New(dialect)`. The `DDL` of a [log](logs.md) creates one plain table with `seq` as its primary key and `_ts`; `sqlstore` creates, reads, and drops the time partitions itself. A dialect that changes a table as a whole implements `sqlstore.TableAlterer`.
 
 ### Analytics
 
-`sqlstore.Analytics` compiles [counts, aggregates, and rollups](analytics.md) from the expression part of a dialect (`sqlstore.Exprs`) over a two-method `sqlstore.Querier`. `sqlstore.Store` runs it over `database/sql`, and the Postgres driver runs it over `pgx`. It also writes the DDL of rollup tables, so `Dialect.DDL` never receives a rollup change.
+`sqlstore.Analytics` compiles [counts, aggregates, and rollups](analytics.md) from the expression part of a dialect (`sqlstore.Exprs`) over a two-method `sqlstore.Querier`. `sqlstore.Store` runs it over `database/sql`, and the Postgres driver runs it over `pgx`. It also writes the DDL of rollup tables, so `Dialect.DDL` never receives a rollup change. A dialect that cannot upsert on an expression index implements `sqlstore.RollupMerger`. A driver that writes records without `sqlstore.Store`, such as a bulk load, wraps the write in `Store.WithRollups`. A driver that loads the rows of a log append itself passes the load to `Store.AppendRecordsWith`, which still assigns `seq`, creates the partition, and updates the rollups.
 
 ### Keyset Cursors
 
@@ -127,11 +129,12 @@ Key execution details of the Postgres driver:
 - Native `pgxpool` per namespace: manages one `*pgxpool.Pool` per namespace database, initialized once under a transactional advisory lock (`pg_advisory_xact_lock`).
 - Connection-level statement caching (`QueryExecModeCacheStatement`): configures every pool connection with `pgx.QueryExecModeCacheStatement` and a 512-statement cache (`statementCacheCapacity = 512`) unless overridden in the DSN. When a schema migration commits, the executing connection deallocates its statements (`DeallocateAll`) and the namespace pool resets (`pool.Reset()`) so no connection retains stale column plans.
 - Single-round-trip `pgx.Batch` pipelining: each write transaction sends one `pgx.Batch` containing the mutation and `_xdb_events` insert (linked with a data-modifying CTE `WITH w AS (...), e AS (INSERT INTO _xdb_events ...)` so unmatched conditional writes emit no event), optional `EventTTL` pruning, and `SELECT pg_notify('xdb_changes', '')`. `ListRecords` batches the page query and `COUNT(*)` into one round trip, and `Expand` / `IncludeRecords` batch target record hydration. Schema migrations execute through a low-level `pgconn.Batch` of unnamed statements so later statements can reference tables created earlier in the same batch without polluting the prepared statement cache.
+- Append in two batches: the first batch locks the row of the log in `_xdb_logs`, looks up the idempotency keys, and checks the partition. The second batch inserts the records. A missing partition is attached with `ATTACH PARTITION`, which does not block readers.
 - Microsecond timestamp alignment: truncates `Time` values to microseconds (`TIMESTAMPTZ` precision) on write so round-trip reads match written records in both typed columns and JSONB fields.
 
 ## Conformance and Benchmark Suite (`driver/drivertest`)
 
-Every backend verifies compliance against `github.com/xdb-dev/xdb/driver/drivertest`, which exercises schemas, records, KV schemas, edges, filters, aggregates, rollups, transactions, migrations, watch cursors, `Collection[T]`, and 16-way optimistic concurrency races through the public `xdb.Store` API:
+Every backend verifies compliance against `github.com/xdb-dev/xdb/driver/drivertest`, which exercises schemas, records, KV schemas, edges, filters, aggregates, rollups, transactions, migrations, logs, watch cursors, `Collection[T]`, and 16-way optimistic concurrency races through the public `xdb.Store` API:
 
 ```go
 func TestConformance(t *testing.T) {
@@ -142,7 +145,7 @@ func TestConformance(t *testing.T) {
 }
 ```
 
-Use `drivertest.RunWithOptions(t, factory, drivertest.SuiteOptions{SingleNamespace: true, TimePrecision: time.Microsecond})` for single-namespace or microsecond-precision backends, and `drivertest.RunBenchmarks(b, factory)` for throughput benchmarks.
+Use `drivertest.RunWithOptions(t, factory, drivertest.SuiteOptions{SingleNamespace: true, TimePrecision: time.Microsecond})` for single-namespace or microsecond-precision backends. Set `SuiteOptions.SetClock` to test time partitions. Use `drivertest.RunBenchmarks(b, factory)` for throughput benchmarks.
 
 ## Related Concepts
 

@@ -1,5 +1,5 @@
 // Package postgres implements [xdb.Driver] (plus [xdb.TxDriver],
-// [xdb.WalkDriver], [xdb.MigrationDriver], [xdb.WatchDriver]) over PostgreSQL
+// [xdb.WalkDriver], [xdb.MigrationDriver], [xdb.WatchDriver], [xdb.LogDriver]) over PostgreSQL
 // with one database per namespace (matching SQLite's <dir>/<ns>.db isolation),
 // or a single database when a database-specific DSN is provided.
 //
@@ -43,6 +43,10 @@
 //     (TEXT, BIGINT, DOUBLE PRECISION, BOOLEAN, BYTEA, TIMESTAMPTZ, JSONB),
 //     plus <edge>_id for each single edge, _version, and _updated.
 //   - A [xdb.ModeKV] schema is a KV table (id, attr, value JSONB).
+//   - A [xdb.ModeLog] schema is a table (seq, fields..., _ts) with the
+//     sequence <schema>_seq. With [xdb.PartitionBy] it is a native
+//     PARTITION BY RANGE (_ts) table, and an append creates the partition of
+//     its period. _xdb_logs holds the last _ts of each log.
 //   - Many edges are rows of <schema>_edges (src, rel, dst, props JSONB).
 //   - A single edge is a real FOREIGN KEY to the id of its target table.
 //     A schema that a plan creates before its target gets the key when the
@@ -58,4 +62,8 @@
 // values. So a transaction that commits late is never skipped, even when it
 // took a lower seq than an event that is already delivered. A fallback poll
 // ([WatchPollInterval]) covers a lost notification.
+//
+// A watch of an [xdb.ModeLog] schema waits in the same way, and reads the
+// records after its cursor, a seq, from the table of the log.
+// With [xdb.IncludeLogs], one connection reads the events and every log.
 package postgres

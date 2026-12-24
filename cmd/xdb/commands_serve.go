@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/url"
+	"strconv"
 	"time"
 
 	"github.com/xdb-dev/xdb"
@@ -118,12 +120,41 @@ func newServeHandler(store *xdb.Store, corsOrigin string) http.Handler {
 	})
 }
 
+// serveWatchOptions returns the watch options of the filter and include_logs
+// query parameters.
+func serveWatchOptions(query url.Values) ([]xdb.WatchOption, error) {
+	var opts []xdb.WatchOption
+	if raw := query.Get("filter"); raw != "" {
+		if _, err := xdb.ParseFilter([]byte(raw)); err != nil {
+			return nil, err
+		}
+		opts = append(opts, xdb.FilterJSON(raw))
+	}
+
+	if raw := query.Get("include_logs"); raw != "" {
+		include, err := strconv.ParseBool(raw)
+		if err != nil {
+			return nil, invalidArg("include_logs %q must be true or false", raw)
+		}
+		if include {
+			opts = append(opts, xdb.IncludeLogs)
+		}
+	}
+	return opts, nil
+}
+
 func handlePullEvents(w http.ResponseWriter, r *http.Request, store *xdb.Store) {
 	scope := r.URL.Query().Get("scope")
 	since := r.URL.Query().Get("since")
 	if since == "" {
 		since = "0"
 	}
+	opts, err := serveWatchOptions(r.URL.Query())
+	if err != nil {
+		writeServeError(w, http.StatusBadRequest, err)
+		return
+	}
+	opts = append(opts, xdb.Since(since))
 
 	// Drain currently committed events after `since`, stopping once the watch
 	// stream goes idle briefly (SQLite watch polls every ~25ms after backlog).
@@ -134,7 +165,7 @@ func handlePullEvents(w http.ResponseWriter, r *http.Request, store *xdb.Store) 
 	errCh := make(chan error, 1)
 	go func() {
 		defer close(evCh)
-		for ev, err := range store.Watch(pullCtx, scope, xdb.Since(since)) {
+		for ev, err := range store.Watch(pullCtx, scope, opts...) {
 			if err != nil {
 				if !errors.Is(err, context.Canceled) {
 					errCh <- err
@@ -253,6 +284,19 @@ func applyServeEvent(ctx context.Context, store *xdb.Store, ev serveEventWire) e
 		_, err = store.Patch(ctx, rec)
 		return err
 
+	case xdb.EventAppend:
+		schema := uri.SchemaURI()
+		def, err := lookupSchema(ctx, store, schema)
+		if err != nil {
+			return err
+		}
+		rec, err := entryFromJSON(ev.Data, def)
+		if err != nil {
+			return err
+		}
+		_, err = store.Append(ctx, schema.String(), rec)
+		return err
+
 	case xdb.EventDelete:
 		err := store.Delete(ctx, uri.String())
 		if errors.Is(err, xdb.ErrNotFound) {
@@ -300,7 +344,11 @@ func handleWatchSSE(w http.ResponseWriter, r *http.Request, store *xdb.Store) {
 		since = r.Header.Get("Last-Event-ID")
 	}
 
-	var opts []xdb.WatchOption
+	opts, err := serveWatchOptions(r.URL.Query())
+	if err != nil {
+		writeServeError(w, http.StatusBadRequest, err)
+		return
+	}
 	if since != "" {
 		opts = append(opts, xdb.Since(since))
 	}

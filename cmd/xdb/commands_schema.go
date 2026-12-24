@@ -212,7 +212,7 @@ var cmdSchemasCreate = command{
 	maxArgs: 2,
 	setup: func(fs *flag.FlagSet) runFunc {
 		uriFlag := fs.String("uri", "", "schema URI, e.g. posts or xdb://billing/invoices")
-		mode := fs.String("mode", "", "schema mode: strict or kv (default strict)")
+		mode := fs.String("mode", "", "schema mode: strict, kv, or log (default strict)")
 		body := addPayloadFlags(fs)
 
 		return func(ctx context.Context, a *app, args []string) error {
@@ -263,24 +263,30 @@ var cmdSchemasCreate = command{
 	},
 }
 
+// schemaURI parses raw as the URI of a schema.
+func schemaURI(raw string) (xdb.URI, error) {
+	u, err := xdb.ParseURI(raw)
+	if err != nil {
+		return xdb.URI{}, err
+	}
+	isSchema := u.Depth() == 2 && u.Attr() == ""
+	if !isSchema {
+		return xdb.URI{}, invalidArg("want a schema URI such as posts or xdb://ns/posts, got %q", raw)
+	}
+	return u, nil
+}
+
 // schemaFromArgs builds the schema named by raw from the mode flag and an
 // optional JSON schema payload.
 func schemaFromArgs(raw, mode string, data []byte) (xdb.SchemaDef, error) {
-	u, err := xdb.ParseURI(raw)
+	u, err := schemaURI(raw)
 	if err != nil {
 		return xdb.SchemaDef{}, err
 	}
-
-	isSchema := u.Depth() == 2 && u.Attr() == ""
-	if !isSchema {
-		return xdb.SchemaDef{}, invalidArg("want a schema URI such as posts or xdb://ns/posts, got %q", raw)
+	modes := []string{"", string(xdb.ModeStrict), string(xdb.ModeKV), string(xdb.ModeLog)}
+	if !slices.Contains(modes, mode) {
+		return xdb.SchemaDef{}, invalidArg("--mode %q must be strict, kv, or log", mode)
 	}
-
-	validMode := mode == "" || mode == string(xdb.ModeStrict) || mode == string(xdb.ModeKV)
-	if !validMode {
-		return xdb.SchemaDef{}, invalidArg("--mode %q must be strict or kv", mode)
-	}
-
 	name := u.Schema()
 	if u.NS() != "" {
 		name = u.NS() + "/" + u.Schema()

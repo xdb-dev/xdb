@@ -14,6 +14,7 @@ const (
 	EventDelete EventOp = "delete"
 	EventLink   EventOp = "link"
 	EventUnlink EventOp = "unlink"
+	EventAppend EventOp = "append" // a new [ModeLog] record
 )
 
 // Event is an immutable change emitted by [Store.Watch].
@@ -85,8 +86,13 @@ func (e Event) MarshalJSON() ([]byte, error) {
 // Drivers receive only the resolved Filter, and yield only the events that
 // match it. See [Store.Watch] for how a filter reads an event.
 type WatchOptions struct {
-	Since      string
-	Filter     *Filter
+	Since  string
+	Filter *Filter
+
+	// IncludeLogs adds the records of every [ModeLog] schema of the namespace.
+	// [Store] sets it only for a namespace scope.
+	IncludeLogs bool
+
 	rawFilters []json.RawMessage
 }
 
@@ -101,7 +107,22 @@ type Since string
 
 func (s Since) applyWatch(w *WatchOptions) { w.Since = string(s) }
 
+// IncludeLogsFlag adds the logs of a namespace to [Store.Watch].
+type IncludeLogsFlag struct{}
+
+func (IncludeLogsFlag) applyWatch(w *WatchOptions) { w.IncludeLogs = true }
+
+// IncludeLogs is a [WatchOption] that adds the records of every [ModeLog]
+// schema to the watch of a namespace. It has no effect on a schema or record
+// scope.
+//
+// The cursors of such a watch hold one position for the event log and one for
+// each log, so they resume only a watch with IncludeLogs. The cursor "0"
+// replays everything from the start.
+var IncludeLogs IncludeLogsFlag
+
 var (
 	_ json.Marshaler = Event{}
 	_ WatchOption    = Since("")
+	_ WatchOption    = IncludeLogs
 )

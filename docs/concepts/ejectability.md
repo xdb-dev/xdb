@@ -6,12 +6,12 @@ package: github.com/xdb-dev/xdb/driver/sqlstore, github.com/xdb-dev/xdb/driver/s
 
 # Ejectability
 
-XDB stores application data in plain relational tables. Each [namespace](namespaces.md) is a standard SQLite `.db` file or Postgres database with unprefixed table names, native column types, foreign keys, and indexes. Query the database directly from `sqlite3`, `psql`, DuckDB, an ORM, or a BI tool, or drop XDB's two metadata tables and keep the schema and data as-is.
+XDB stores application data in plain relational tables. Each [namespace](namespaces.md) is a standard SQLite `.db` file or Postgres database with unprefixed table names, native column types, foreign keys, and indexes. Query the database directly from `sqlite3`, `psql`, DuckDB, an ORM, or a BI tool, or drop XDB's metadata tables and keep the schema and data as-is.
 
 ```mermaid
 flowchart LR
   accTitle: Ejecting an XDB namespace database to plain SQL
-  accDescr: A namespace database holds user tables (users, posts, posts_edges, prefs) and two metadata tables (_xdb_schemas and _xdb_events). Dropping the two _xdb_* tables leaves an ordinary relational database with all rows, indexes, and foreign keys intact.
+  accDescr: A namespace database holds user tables (users, posts, posts_edges, prefs) and the metadata tables (_xdb_schemas and _xdb_events). Dropping the _xdb_* tables leaves an ordinary relational database with all rows, indexes, and foreign keys intact.
   subgraph DB["Namespace DB (main.db or Postgres main)"]
     AppTables["users, posts, posts_edges, prefs"]
     MetaTables["_xdb_schemas, _xdb_events"]
@@ -48,7 +48,21 @@ CREATE TABLE prefs (
 ) STRICT, WITHOUT ROWID;
 ```
 
-### 3. Many-Edge Tables (`<schema>_edges`)
+### 3. Log Tables (`ModeLog`)
+
+A [log](logs.md) named `events` creates a table with the declared fields, `seq` as its key, and `_ts`. With `xdb.PartitionBy`, each period has its own table, such as `events_2026_12_23`. On SQLite, `events` is then a view over these tables. On Postgres, it is a native partitioned table:
+
+```sql
+CREATE SEQUENCE events_seq;
+CREATE TABLE events (
+  seq BIGINT NOT NULL DEFAULT nextval('events_seq'),
+  name TEXT COLLATE "C" NOT NULL,
+  _ts TIMESTAMPTZ NOT NULL,
+  PRIMARY KEY (_ts, seq)
+) PARTITION BY RANGE (_ts);
+```
+
+### 4. Many-Edge Tables (`<schema>_edges`)
 
 When a schema declares one or more `Many` edges (`sqlstore.HasEdgesTable(def) == true`), XDB creates `<schema>_edges` with a forward primary key `(src, rel, dst)` and a reverse index on `(rel, dst)` for fast `Backlinks`:
 
@@ -69,16 +83,20 @@ For a typed `Many` edge (`target: "tags"`), `dst` stores the bare target ID (`"g
 
 ## Querying Directly and Ejecting
 
-Only two tables in a namespace database belong to XDB:
+Only the `_xdb_` tables in a namespace database belong to XDB:
 
 - `_xdb_schemas`: stores `(name, revision, def)` JSON definitions.
 - `_xdb_events`: stores `(seq, op, uri, version, data, ts)` rows for [Watch](watch.md) (plus `txid XID8` on Postgres).
+- `_xdb_log_seq` and `_xdb_partitions` (SQLite, after the first log) or `_xdb_logs` (Postgres): store the position and the partitions of each log.
 
-To eject completely from XDB, close the store and drop those two tables:
+To eject completely from XDB, close the store and drop those tables:
 
 ```sql
 DROP TABLE _xdb_schemas;
 DROP TABLE _xdb_events;
+DROP TABLE IF EXISTS _xdb_log_seq;    -- SQLite
+DROP TABLE IF EXISTS _xdb_partitions; -- SQLite
+DROP TABLE IF EXISTS _xdb_logs;       -- Postgres
 ```
 
 Every record, relationship, foreign key, and index continues working in standard SQL:

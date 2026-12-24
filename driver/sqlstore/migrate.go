@@ -42,7 +42,12 @@ func (s *Store) PlanSchemas(ctx context.Context, ns string, desired []xdb.Schema
 		return xdb.Plan{}, err
 	}
 
-	changes, stmts, err := s.planSQL(current, desired, revs)
+	parts, err := s.partitionsOf(ctx, q, current)
+	if err != nil {
+		return xdb.Plan{}, err
+	}
+
+	changes, stmts, err := s.planSQL(current, desired, revs, parts)
 	if err != nil {
 		return xdb.Plan{}, err
 	}
@@ -100,11 +105,13 @@ func (s *Store) dryRun(ctx context.Context, ns string, stmts []string) error {
 }
 
 // planSQL returns the changes from current to desired and their SQL. revs
-// holds the stored revision of each current schema by name.
+// holds the stored revision, and parts the partitions, of each current schema
+// by name.
 func (s *Store) planSQL(
 	current []xdb.SchemaDef,
 	desired []xdb.SchemaDef,
 	revs map[string]int64,
+	parts map[string][]partition,
 ) ([]xdb.Change, []string, error) {
 	cur := map[string]xdb.SchemaDef{}
 	for _, d := range current {
@@ -119,19 +126,40 @@ func (s *Store) planSQL(
 
 	var stmts []string
 	var touched []string
-	for _, c := range changes {
+	for i, c := range changes {
 		name := c.Schema().Schema()
 
-		def, ok := want[name]
-		if !ok {
+		def := want[name]
+		if c.Kind() == xdb.ChangeDropSchema {
 			def = cur[name]
 		}
 
-		ddl, err := s.changeDDL(c, def)
+		// The view of a partitioned log blocks changes to its columns, so it
+		// goes before the first change and comes back after the last one.
+		altersTables := c.Kind() != xdb.ChangeCreateSchema && c.Kind() != xdb.ChangeDropSchema
+		_, partitioned := def.Partition()
+		replacesView := partitioned && altersTables
+		isFirst := i == 0 || changes[i-1].Schema().Schema() != name
+		isLast := i == len(changes)-1 || changes[i+1].Schema().Schema() != name
+		if replacesView && isFirst {
+			stmts = append(stmts, partitionGuard(name, parts[name]), dropView(name))
+		}
+		if altersTables && isFirst {
+			alter, err := s.alterLog(cur[name], def, changes, parts[name])
+			if err != nil {
+				return nil, nil, err
+			}
+			stmts = append(stmts, alter...)
+		}
+
+		ddl, err := s.changeSQL(c, def, parts[name])
 		if err != nil {
 			return nil, nil, err
 		}
 		stmts = append(stmts, ddl...)
+		if replacesView && isLast {
+			stmts = append(stmts, newLayout(def).createView(s.dialect, parts[name]))
+		}
 
 		if !slices.Contains(touched, name) {
 			touched = append(touched, name)
@@ -154,23 +182,4 @@ func (s *Store) planSQL(
 	}
 
 	return changes, stmts, nil
-}
-
-// changeDDL returns the statements of one change: the [Dialect.DDL] of the
-// schema tables, then the DDL of its rollup tables.
-func (s *Store) changeDDL(c xdb.Change, def xdb.SchemaDef) ([]string, error) {
-	var stmts []string
-	if !IsRollupChange(c.Kind()) {
-		ddl, err := s.dialect.DDL(c, &def)
-		if err != nil {
-			return nil, err
-		}
-		stmts = ddl
-	}
-
-	rollups, err := s.analytics().RollupDDL(c, newLayout(def).analyticsTable())
-	if err != nil {
-		return nil, err
-	}
-	return append(stmts, rollups...), nil
 }

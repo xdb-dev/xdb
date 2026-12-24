@@ -1,6 +1,7 @@
 package sqlstore
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -37,7 +38,11 @@ func (s *Store) DefineSchema(ctx context.Context, def xdb.SchemaDef) error {
 		}
 		revs := map[string]int64{def.URI().Schema(): rev}
 
-		_, stmts, err := s.planSQL(current, []xdb.SchemaDef{def}, revs)
+		parts, err := s.partitionsOf(ctx, q, current)
+		if err != nil {
+			return err
+		}
+		_, stmts, err := s.planSQL(current, []xdb.SchemaDef{def}, revs, parts)
 		if err != nil {
 			return err
 		}
@@ -84,7 +89,12 @@ func (s *Store) DeleteSchema(ctx context.Context, uri xdb.URI) error {
 			return err
 		}
 
-		_, stmts, err := s.planSQL([]xdb.SchemaDef{cur}, nil, nil)
+		current := []xdb.SchemaDef{cur}
+		parts, err := s.partitionsOf(ctx, q, current)
+		if err != nil {
+			return err
+		}
+		_, stmts, err := s.planSQL(current, nil, nil, parts)
 		if err != nil {
 			return err
 		}
@@ -298,7 +308,8 @@ func quoteLiteral(s string) string {
 func (s *Store) execAll(ctx context.Context, q execer, stmts []string) error {
 	for _, stmt := range stmts {
 		if _, err := q.ExecContext(ctx, stmt); err != nil {
-			return s.classify(err)
+			err = s.classify(err)
+			return cmp.Or(guardError(stmt, err), err)
 		}
 	}
 	return nil

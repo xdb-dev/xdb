@@ -57,6 +57,10 @@ type SchemaDef struct {
 	fields      map[string]FieldDef // unexported; never mutated after construction
 	edges       map[string]EdgeDef  // unexported; never mutated after construction
 	rollups     map[string]RollupDef
+	indexes     [][]string // unexported; never mutated after construction
+
+	partition      Partition // [ModeLog] only; zero means none
+	idempotencyKey string    // [ModeLog] only; empty means none
 }
 
 func (d SchemaDef) URI() URI { return d.uri }
@@ -272,7 +276,8 @@ const maxSQLName = 63
 // Schema, field, and edge names must match [a-z][a-z0-9_]*, so that each one
 // is a plain SQL identifier. The _ prefix is reserved for system tables and
 // columns, the field name id is reserved for the record ID column, and the
-// _edges suffix is reserved for edge tables.
+// _edges suffix is reserved for edge tables. A [ModeLog] schema also reserves
+// the field name seq.
 func (d SchemaDef) Validate() error {
 	var errs []error
 	report := func(format string, args ...any) {
@@ -297,8 +302,8 @@ func (d SchemaDef) Validate() error {
 	}
 
 	mode := d.Mode()
-	if mode != ModeStrict && mode != ModeKV {
-		report("mode %q must be %q or %q", mode, ModeStrict, ModeKV)
+	if mode != ModeStrict && mode != ModeKV && mode != ModeLog {
+		report("mode %q must be %q, %q, or %q", mode, ModeStrict, ModeKV, ModeLog)
 	}
 	if mode == ModeKV && len(d.fields) > 0 {
 		report("kv schema %q must not declare fields", name)
@@ -313,6 +318,8 @@ func (d SchemaDef) Validate() error {
 	for rollup, r := range d.Rollups() {
 		validateRollup(d, rollup, r, report)
 	}
+	validateIndexes(d, report)
+	validateLog(d, report)
 
 	return errors.Join(errs...)
 }
@@ -455,7 +462,16 @@ type schemaJSON struct {
 	Fields      map[string]fieldJSON `json:"fields,omitempty"`
 	Edges       map[string]edgeJSON  `json:"edges,omitempty"`
 
-	Rollups map[string]rollupJSON `json:"rollups,omitempty"`
+	Rollups   map[string]rollupJSON `json:"rollups,omitempty"`
+	Indexes   [][]string            `json:"indexes,omitempty"`
+	Partition *partitionJSON        `json:"partition,omitempty"`
+
+	IdempotencyKey string `json:"idempotency_key,omitempty"`
+}
+
+type partitionJSON struct {
+	Field    string            `json:"field"`
+	Interval PartitionInterval `json:"interval"`
 }
 
 type fieldJSON struct {
@@ -484,6 +500,15 @@ func (d SchemaDef) MarshalJSON() ([]byte, error) {
 		Mode:        d.Mode(),
 		Description: d.description,
 		Revision:    d.revision,
+		Indexes:     d.indexes,
+
+		IdempotencyKey: d.idempotencyKey,
+	}
+	if p, ok := d.Partition(); ok {
+		out.Partition = &partitionJSON{
+			Field:    p.field,
+			Interval: p.interval,
+		}
 	}
 
 	if len(d.fields) > 0 {
@@ -584,6 +609,11 @@ func decodeSchemaJSON(data []byte) (SchemaDef, error) {
 	def := Schema(in.Name)
 	def.description = in.Description
 	def.revision = in.Revision
+	def.indexes = in.Indexes
+	def.idempotencyKey = in.IdempotencyKey
+	if in.Partition != nil {
+		def.partition = PartitionBy(in.Partition.Field, in.Partition.Interval)
+	}
 	if in.Mode != "" {
 		def.mode = in.Mode
 	}

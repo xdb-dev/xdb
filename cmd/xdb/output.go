@@ -265,8 +265,9 @@ func attrsObject(attrs func(yield func(string, xdb.Value) bool)) (object, error)
 }
 
 // recordObject encodes rec as a flat object: _uri, _version, and _updated,
-// then the attributes in name order. [recordFromJSON] skips the _ keys, so
-// the output of get feeds put.
+// then the attributes in name order. A log record has seq and _ts in place of
+// _version and _updated. [recordFromJSON] and [entryFromJSON] skip these keys,
+// so the output of get feeds put or append.
 func recordObject(rec xdb.Record) (object, error) {
 	attrs, err := attrsObject(rec.Attrs())
 	if err != nil {
@@ -278,8 +279,17 @@ func recordObject(rec xdb.Record) (object, error) {
 		{"_version", rec.Version()},
 		{"_updated", formatTime(rec.Updated())},
 	}
+	if isLogRecord(rec) {
+		out = object{
+			{"_uri", rec.URI().String()},
+			{"seq", rec.Seq()},
+			{"_ts", formatTime(rec.Timestamp())},
+		}
+	}
 	return append(out, attrs...), nil
 }
+
+func isLogRecord(rec xdb.Record) bool { return rec.Seq() != 0 }
 
 func formatTime(t time.Time) string {
 	if t.IsZero() {
@@ -350,8 +360,13 @@ func cell(v xdb.Value) string {
 func recordTable(rec xdb.Record) *table {
 	t := &table{header: []string{"ATTR", "VALUE"}}
 	t.add("_uri", rec.URI().String())
-	t.add("_version", strconv.FormatInt(rec.Version(), 10))
-	t.add("_updated", formatTime(rec.Updated()))
+	if isLogRecord(rec) {
+		t.add("seq", strconv.FormatInt(rec.Seq(), 10))
+		t.add("_ts", formatTime(rec.Timestamp()))
+	} else {
+		t.add("_version", strconv.FormatInt(rec.Version(), 10))
+		t.add("_updated", formatTime(rec.Updated()))
+	}
 	for name, v := range rec.Attrs() {
 		t.add(name, cell(v))
 	}
@@ -369,13 +384,23 @@ func recordsTable(recs []xdb.Record) *table {
 	}
 	slices.Sort(names)
 
-	header := append([]string{"ID", "VERSION", "UPDATED"}, names...)
-	t := &table{header: header}
+	isLog := len(recs) > 0 && isLogRecord(recs[0])
+	header := []string{"ID", "VERSION", "UPDATED"}
+	if isLog {
+		header = []string{"SEQ", "TS"}
+	}
+	t := &table{header: append(header, names...)}
 	for _, rec := range recs {
 		row := []string{
 			rec.URI().ID(),
 			strconv.FormatInt(rec.Version(), 10),
 			formatTime(rec.Updated()),
+		}
+		if isLog {
+			row = []string{
+				strconv.FormatInt(rec.Seq(), 10),
+				formatTime(rec.Timestamp()),
+			}
 		}
 		for _, name := range names {
 			v, _ := rec.Get(name)
@@ -457,6 +482,15 @@ func schemaTable(def xdb.SchemaDef) *table {
 	}
 	for name, r := range def.Rollups() {
 		t.add(name, "rollup "+string(r.Mode()), rollupSummary(r), "", "", "")
+	}
+	for cols := range def.Indexes() {
+		t.add(strings.Join(cols, ","), "index", "", "", "", "")
+	}
+	if part, ok := def.Partition(); ok {
+		t.add(part.Field(), "partition", string(part.Interval()), "", "", "")
+	}
+	if key := def.IdempotencyKey(); key != "" {
+		t.add(key, "idempotency key", "", "", "", "")
 	}
 	return t
 }

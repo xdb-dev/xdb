@@ -72,4 +72,10 @@
 //   - A watch event of a link or unlink carries the URI of the source record.
 //     [xdb.Since] replays the events after the cursor from the event log,
 //     including events written while nobody watched.
+//   - A [xdb.ModeLog] record commits in seq order, so a reader that has seen
+//     one seq never misses a lower one. A pruned seq is never used again, _ts
+//     never decreases, and a watch of a log uses the seq as its cursor. A
+//     watch of the namespace does not see log records, unless it has [xdb.IncludeLogs]. The suite is the same
+//     with and without time partitions, and it skips when the driver does not
+//     implement [xdb.LogDriver].
 package drivertest

@@ -3,6 +3,7 @@ package sqlstore
 import (
 	"context"
 	"encoding/json"
+	"strings"
 
 	"github.com/xdb-dev/xdb"
 )
@@ -11,6 +12,13 @@ import (
 // namespace, because each namespace has its own _xdb_events table.
 func eventURI(u xdb.URI) string {
 	return u.Schema() + "/" + u.ID()
+}
+
+// parseEventURI returns the record URI of the uri column raw of an event in
+// namespace ns.
+func parseEventURI(ns, raw string) (xdb.URI, error) {
+	schema, id, _ := strings.Cut(raw, "/")
+	return xdb.NewURI(ns, schema, id)
 }
 
 // appendEvent appends one row to _xdb_events on q. A zero version and nil

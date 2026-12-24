@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/xdb-dev/xdb"
 )
@@ -92,10 +93,14 @@ func (a Analytics) writeRollups(t Table) ([]rollup, error) {
 	if !HasWriteRollups(t.Def) {
 		return nil, nil
 	}
+	return a.rollupsOf(t, xdb.RollupOnWrite)
+}
 
+// rollupsOf returns the rollups of t with mode.
+func (a Analytics) rollupsOf(t Table, mode xdb.RollupMode) ([]rollup, error) {
 	out := make([]rollup, 0, 1)
 	for name, def := range t.Def.Rollups() {
-		if def.Mode() != xdb.RollupOnWrite {
+		if def.Mode() != mode {
 			continue
 		}
 		r, err := a.rollup(t, name, def)
@@ -295,6 +300,108 @@ func (a Analytics) Write(ctx context.Context, q Querier, t Table, ids []string, 
 		}
 	}
 	return nil
+}
+
+// AddLog adds the records of the log t with a seq from first to last, which
+// one append stored at ts, to every [xdb.RollupOnWrite] rollup of t. Appends to
+// one log must not run concurrently.
+func (a Analytics) AddLog(ctx context.Context, q Querier, t Table, first, last int64, ts time.Time) error {
+	rollups, err := a.writeRollups(t)
+	if err != nil {
+		return err
+	}
+
+	for _, r := range rollups {
+		at, err := a.EncodeValue(xdb.TimeVal(ts))
+		if err != nil {
+			return err
+		}
+		b := newBuilder(a)
+		where := "_ts = " + b.bind(at) + " AND seq >= " + b.bind(first) + " AND seq <= " + b.bind(last)
+		if err := q.Exec(ctx, r.addSQL(where), b.args...); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// RebuildOnCompact computes every [xdb.RollupOnCompact] rollup of t again from
+// its records, and returns how many there are. No other transaction may
+// rebuild them until this one ends.
+func (a Analytics) RebuildOnCompact(ctx context.Context, q Querier, t Table) (int, error) {
+	rollups, err := a.rollupsOf(t, xdb.RollupOnCompact)
+	if err != nil {
+		return 0, err
+	}
+
+	for _, r := range rollups {
+		if err := r.rebuild(ctx, q); err != nil {
+			return 0, err
+		}
+	}
+	return len(rollups), nil
+}
+
+// PruneLog updates every [xdb.RollupOnWrite] rollup of the log t after a prune
+// with opts. t holds the records that are left. No other transaction may write
+// to t until this one ends.
+//
+// A time cutoff that starts a bucket of _ts removes whole groups, so their
+// rows are deleted. Any other rollup is computed again from the records.
+func (a Analytics) PruneLog(ctx context.Context, q Querier, t Table, opts xdb.PruneOptions) error {
+	rollups, err := a.writeRollups(t)
+	if err != nil {
+		return err
+	}
+
+	for _, r := range rollups {
+		prune := r.rebuild
+		if bucket, ok := r.prunedBucket(opts); ok {
+			prune = func(ctx context.Context, q Querier) error {
+				return r.deleteBefore(ctx, q, bucket, opts.BeforeTime)
+			}
+		}
+		if err := prune(ctx, q); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// prunedBucket returns a bucket of _ts that starts at the cutoff of opts, so
+// that no group has records on both sides of the cutoff.
+func (r rollup) prunedBucket(opts xdb.PruneOptions) (rollupKey, bool) {
+	isTimeOnly := opts.BeforeSeq == 0 && !opts.BeforeTime.IsZero()
+	if !isTimeOnly {
+		return rollupKey{}, false
+	}
+
+	for _, k := range r.keys {
+		isBucket := k.spec.Field() == "_ts" && k.spec.Interval() != ""
+		if isBucket && k.spec.Interval().Truncate(opts.BeforeTime).Equal(opts.BeforeTime) {
+			return k, true
+		}
+	}
+	return rollupKey{}, false
+}
+
+// deleteBefore deletes the groups whose bucket starts before cutoff.
+func (r rollup) deleteBefore(ctx context.Context, q Querier, bucket rollupKey, cutoff time.Time) error {
+	at, err := r.a.EncodeValue(xdb.TimeVal(cutoff))
+	if err != nil {
+		return err
+	}
+	b := newBuilder(r.a)
+	stmt := "DELETE FROM " + r.table + " WHERE " + bucket.column + " < " + b.bind(at)
+	return q.Exec(ctx, stmt, b.args...)
+}
+
+// rebuild computes every group again from the records.
+func (r rollup) rebuild(ctx context.Context, q Querier) error {
+	if err := q.Exec(ctx, "DELETE FROM "+r.table); err != nil {
+		return err
+	}
+	return q.Exec(ctx, r.insertSQL(""))
 }
 
 // groupsOf returns the distinct encoded group keys of the stored records ids.

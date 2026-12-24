@@ -920,6 +920,10 @@ func TestWatch(t *testing.T) {
 	require.Len(t, lines, 1)
 	assert.Equal(t, "xdb:///posts/p-2", decode(t, lines[0])["uri"])
 
+	assert.False(t, drv.watched.IncludeLogs)
+	ok(t, drv, "", "watch", "--include-logs")
+	assert.True(t, drv.watched.IncludeLogs)
+
 	unknown := cliErr(t, run(t, drv, "", "watch", "posts", "--filter", `{"nope":1}`))
 	assert.Equal(t, "INVALID_ARGUMENT", unknown["code"])
 

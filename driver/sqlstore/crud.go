@@ -64,6 +64,9 @@ func (s *Store) GetField(ctx context.Context, uri xdb.URI) (xdb.Value, error) {
 		return xdb.Value{}, err
 	}
 
+	if l.log {
+		return s.logField(ctx, q, l, uri)
+	}
 	if l.kv {
 		return s.kvField(ctx, q, l, uri)
 	}
@@ -87,6 +90,9 @@ func (s *Store) ListRecords(ctx context.Context, uri xdb.URI, opts xdb.ListOptio
 		return xdb.Page[xdb.Record]{}, err
 	}
 
+	if l.log {
+		return s.logList(ctx, q, l, uri.NS(), opts)
+	}
 	if l.kv {
 		return s.kvList(ctx, q, l, uri.NS(), opts)
 	}
@@ -205,8 +211,11 @@ func (s *Store) DeleteField(ctx context.Context, uri xdb.URI, opts xdb.WriteOpti
 
 // --- Column tables ---
 
-// readRecord reads the record at uri from its column or KV table.
+// readRecord reads the record at uri from its column, KV, or log table.
 func (s *Store) readRecord(ctx context.Context, q execer, l *layout, uri xdb.URI) (xdb.Record, error) {
+	if l.log {
+		return s.readLogRecord(ctx, q, l, uri)
+	}
 	if l.kv {
 		return s.kvRead(ctx, q, l, uri)
 	}
@@ -230,15 +239,6 @@ func (s *Store) readRecord(ctx context.Context, q execer, l *layout, uri xdb.URI
 // decodeRow decodes a row read with [layout.selectList] into a record in
 // namespace ns.
 func (s *Store) decodeRow(l *layout, ns string, vals []any) (xdb.Record, error) {
-	idVal, err := s.dialect.DecodeValue(xdb.String, vals[0])
-	if err != nil {
-		return xdb.Record{}, err
-	}
-	id, err := idVal.AsString()
-	if err != nil {
-		return xdb.Record{}, err
-	}
-
 	attrs := make([]xdb.AttrValue, 0, len(l.columns))
 	i := 1
 	for _, c := range l.columns {
@@ -259,6 +259,18 @@ func (s *Store) decodeRow(l *layout, ns string, vals []any) (xdb.Record, error) 
 		attrs = append(attrs, av)
 	}
 
+	if l.log {
+		return s.decodeLogRow(l, ns, vals[0], vals[i], attrs)
+	}
+
+	idVal, err := s.dialect.DecodeValue(xdb.String, vals[0])
+	if err != nil {
+		return xdb.Record{}, err
+	}
+	id, err := idVal.AsString()
+	if err != nil {
+		return xdb.Record{}, err
+	}
 	version, err := s.decodeInt(vals[i])
 	if err != nil {
 		return xdb.Record{}, err
@@ -268,7 +280,7 @@ func (s *Store) decodeRow(l *layout, ns string, vals []any) (xdb.Record, error) 
 		return xdb.Record{}, err
 	}
 
-	uri, err := xdb.NewURI(ns, l.table, id)
+	uri, err := xdb.NewURI(ns, l.name, id)
 	if err != nil {
 		return xdb.Record{}, err
 	}
@@ -300,7 +312,7 @@ func (l *layout) split(rec xdb.Record) ([]colValue, error) {
 		if _, isEdge := l.def.Edge(name); isEdge {
 			return nil, schemaViolation(uri, "edge %q is a many edge: use Link", name)
 		}
-		return nil, schemaViolation(uri, "schema %q has no field %q", l.table, name)
+		return nil, schemaViolation(uri, "schema %q has no field %q", l.name, name)
 	}
 	return sets, nil
 }

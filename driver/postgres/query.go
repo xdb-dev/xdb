@@ -39,11 +39,15 @@ func invalidFilter(format string, args ...any) error {
 
 // compileOrder compiles order fields ("-" prefix for descending) into an
 // ORDER BY list. It appends "id ASC" as the tiebreaker unless id is ordered.
+// The tiebreaker of a log is seq.
 // NULL sorts above every value, the Postgres default that plain indexes use.
 // Errors match [xdb.ErrInvalidArgument].
 func compileOrder(order []string, resolve fieldResolver) (string, error) {
-	idExpr, _, _ := resolve("id")
-
+	tiebreaker := "id"
+	if _, _, isLog := resolve("_ts"); isLog {
+		tiebreaker = "seq"
+	}
+	idExpr, _, _ := resolve(tiebreaker)
 	var parts []string
 	hasID := false
 	for _, raw := range order {
@@ -59,7 +63,7 @@ func compileOrder(order []string, resolve fieldResolver) (string, error) {
 			dir = " DESC"
 		}
 		parts = append(parts, expr+dir)
-		hasID = hasID || field == "id"
+		hasID = hasID || field == tiebreaker
 	}
 
 	if !hasID {
@@ -181,7 +185,7 @@ func compareRecords(a, b xdb.Record, terms []orderTerm) int {
 }
 
 // recordField returns the attribute field of rec, or the system field id,
-// _version, or _updated when rec has no attribute of that name.
+// _version, _updated, seq, or _ts when rec has no attribute of that name.
 func recordField(rec xdb.Record, field string) (xdb.Value, bool) {
 	if v, ok := rec.Get(field); ok && !v.IsNull() {
 		return v, true
@@ -194,6 +198,10 @@ func recordField(rec xdb.Record, field string) (xdb.Value, bool) {
 		return xdb.IntVal(rec.Version()), true
 	case "_updated":
 		return xdb.TimeVal(rec.Updated()), true
+	case "seq":
+		return xdb.IntVal(rec.Seq()), rec.Seq() != 0
+	case "_ts":
+		return xdb.TimeVal(rec.Timestamp()), rec.Seq() != 0
 	}
 	return xdb.Value{}, false
 }

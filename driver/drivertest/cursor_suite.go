@@ -38,7 +38,7 @@ func (h *harness) testCursors(t *testing.T) {
 			{"-_updated"},
 			{"_version", "num"},
 		}
-		e.checkPages(t, "xdb:///kinds", orders)
+		e.checkPages(t, "xdb:///kinds", "r-05", orders)
 	})
 
 	t.Run("KVPages", func(t *testing.T) {
@@ -52,7 +52,7 @@ func (h *harness) testCursors(t *testing.T) {
 			{"-mixed", "num"},
 			{"_version", "num"},
 		}
-		e.checkPages(t, "xdb:///loose", orders)
+		e.checkPages(t, "xdb:///loose", "r-05", orders)
 	})
 
 	t.Run("Page", e.testCursorPage)
@@ -103,9 +103,10 @@ func (e *env) putSparse(t *testing.T) {
 }
 
 // checkPages checks that cursor pages of several sizes join to the
-// unpaginated list for each order.
-func (e *env) checkPages(t *testing.T, uri string, orders []xdb.OrderBy) {
-	filter := xdb.Ne("id", "r-05")
+// unpaginated list for each order. A filter leaves out the record skip of the
+// 12 records at uri.
+func (e *env) checkPages(t *testing.T, uri, skip string, orders []xdb.OrderBy) {
+	filter := xdb.Ne("id", skip)
 
 	for _, order := range orders {
 		t.Run("order="+strings.Join(order, ","), func(t *testing.T) {

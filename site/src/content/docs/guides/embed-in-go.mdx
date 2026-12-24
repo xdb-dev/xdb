@@ -150,7 +150,7 @@ Pass `""` for the default namespace or a namespace name such as `"billing"`. Tou
 `Store` enforces URI shapes, schema validation, defaults, filter parsing, and edge rules before calling `Driver`. Drivers receive validated values and resolved option structs (`GetOptions`, `WriteOptions`, `ListOptions`, `WalkOptions`, `WatchOptions`, `ApplyOptions`).
 
 <Contract
-  alt="Three groups of required methods form xdb.Driver, while seven optional interfaces sit beside it and are detected by xdb.Open."
+  alt="Three groups of required methods form xdb.Driver, while nine optional interfaces sit beside it and are detected by xdb.Open."
   caption="driver contract"
   required={{
     head: "required driver methods",
@@ -171,6 +171,8 @@ Pass `""` for the default namespace or a namespace name such as `"billing"`. Tou
       { name: "BatchGetDriver", methods: "GetRecords(ctx, uris)", have: "sqlite · postgres", otherwise: "otherwise: Store loops GetRecord" },
       { name: "BatchWriteDriver", methods: "PutRecords · DeleteRecords", have: "sqlite · postgres", otherwise: "otherwise: Store loops PutRecord / DeleteRecord" },
       { name: "AggregateDriver", methods: "CountRecords · AggregateRecords", have: "sqlite · postgres (GROUP BY)", otherwise: "otherwise: Store groups records in memory" },
+      { name: "LogDriver", methods: "AppendRecords · PruneRecords", have: "sqlite · postgres", otherwise: "otherwise: Store.Append returns ErrUnsupported" },
+      { name: "CompactDriver", methods: "CompactLog(ctx, schema, opts)", have: "sqlite · postgres", otherwise: "otherwise: Store.Compact returns ErrUnsupported" },
     ],
   }}
   foot="SQL backends can implement sqlstore.Dialect instead of raw Driver methods"

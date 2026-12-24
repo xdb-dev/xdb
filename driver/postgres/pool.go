@@ -315,8 +315,8 @@ func (d *dialect) hasCatalog(ctx context.Context, name string) bool {
 // processes, so that concurrent CREATE ... IF NOT EXISTS cannot collide.
 const initLockKey = 0x78646200 // "xdb\0"
 
-// InitNamespace creates the _xdb_schemas catalog and the _xdb_events log in
-// one transaction and one pipeline.
+// InitNamespace creates the _xdb_schemas and _xdb_logs catalogs and the
+// _xdb_events log in one transaction and one pipeline.
 func (d *dialect) InitNamespace(ctx context.Context, pool *pgxpool.Pool) error {
 	stmts := []string{
 		"SELECT pg_advisory_xact_lock(" + fmt.Sprint(initLockKey) + ")",
@@ -333,6 +333,10 @@ func (d *dialect) InitNamespace(ctx context.Context, pool *pgxpool.Pool) error {
 			"  version BIGINT,\n" +
 			"  data JSONB,\n" +
 			"  ts TIMESTAMPTZ NOT NULL DEFAULT now()\n" +
+			")",
+		"CREATE TABLE IF NOT EXISTS " + logsTable + " (\n" +
+			"  schema TEXT PRIMARY KEY,\n" +
+			"  last_ts TIMESTAMPTZ\n" +
 			")",
 		"CREATE INDEX IF NOT EXISTS ix_xdb_events_txid ON " + sqlstore.EventsTable + " (txid)",
 		"CREATE INDEX IF NOT EXISTS ix_xdb_events_ts ON " + sqlstore.EventsTable + " (ts)",

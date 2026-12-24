@@ -2187,8 +2187,69 @@ func TestStoreWatch(t *testing.T) {
 	}
 }
 
+func TestStoreWatchIncludeLogs(t *testing.T) {
+	tests := []struct {
+		name  string
+		scope string
+		opts  []WatchOption
+		want  bool
+	}{
+		{name: "off by default", scope: "", want: false},
+		{name: "default namespace", scope: "", opts: []WatchOption{IncludeLogs}, want: true},
+		{name: "namespace", scope: "xdb://billing", opts: []WatchOption{IncludeLogs}, want: true},
+		{name: "with a filter", scope: "", opts: []WatchOption{IncludeLogs, Eq("title", "a")}, want: true},
+		{name: "schema scope ignores it", scope: "posts", opts: []WatchOption{IncludeLogs}, want: false},
+		{name: "record scope ignores it", scope: "posts/p-1", opts: []WatchOption{IncludeLogs}, want: false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			d := &watchFake{fakeDriver: testDriver()}
+			s := newTestStore(t, d)
+
+			for _, err := range s.Watch(t.Context(), tt.scope, tt.opts...) {
+				assertErrIs(t, err, nil)
+			}
+			if !d.called("Watch:") {
+				t.Fatal("the driver did not watch")
+			}
+			if d.opts.IncludeLogs != tt.want {
+				t.Fatalf("IncludeLogs = %v, want %v", d.opts.IncludeLogs, tt.want)
+			}
+		})
+	}
+}
+
 func docsSchema() SchemaDef {
 	return Schema("docs", Field("meta", JSON))
+}
+
+func TestCheckFilterFieldsOfLog(t *testing.T) {
+	log := Schema("events", ModeLog, Field("name", String), Field("props", JSON))
+	strict := Schema("posts", Field("title", String))
+
+	tests := []struct {
+		def   SchemaDef
+		field string
+		want  bool
+	}{
+		{log, "id", true},
+		{log, "seq", true},
+		{log, "_ts", true},
+		{log, "props.utm.source", true},
+		{log, "_version", false},
+		{log, "_updated", false},
+		{strict, "_version", true},
+		{strict, "_updated", true},
+		{strict, "seq", false},
+		{strict, "_ts", false},
+	}
+	for _, tt := range tests {
+		err := checkFilterFields(tt.def, And(Eq(tt.field, 1)))
+		if got := err == nil; got != tt.want {
+			t.Errorf("filter of %s on %q: %v, want ok = %v", tt.def.URI(), tt.field, err, tt.want)
+		}
+	}
 }
 
 func TestStoreWatchFilter(t *testing.T) {

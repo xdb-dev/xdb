@@ -113,6 +113,27 @@ func TestRollupValidate(t *testing.T) {
 	}
 }
 
+func TestLogRollupValidate(t *testing.T) {
+	def := func(r SchemaOption) SchemaDef {
+		return Schema("events", ModeLog, Field("name", String), r)
+	}
+	good := def(Rollup("daily", Bucket("_ts", BucketDay), Group("name"), Metrics(CountAll("n"), Max("seq", "last"))))
+	if err := good.Validate(); err != nil {
+		t.Errorf("Validate: %v", err)
+	}
+
+	for name, bad := range map[string]SchemaDef{
+		"_updated":   def(Rollup("r", Bucket("_updated", BucketDay), Metrics(CountAll("n")))),
+		"_version":   def(Rollup("r", Group("name"), Metrics(Max("_version", "v")))),
+		"strict seq": viewsSchema(Rollup("r", Group("seq"), Metrics(CountAll("n")))),
+		"strict _ts": viewsSchema(Rollup("r", Bucket("_ts", BucketDay), Metrics(CountAll("n")))),
+	} {
+		if err := bad.Validate(); !errors.Is(err, ErrInvalidArgument) {
+			t.Errorf("Validate(%s) = %v, want ErrInvalidArgument", name, err)
+		}
+	}
+}
+
 func TestDiffRollups(t *testing.T) {
 	plain := viewsSchema()
 	with := viewsSchema(dailyRollup())

@@ -112,3 +112,13 @@ type NamespaceChecker interface {
 type RollupMerger interface {
 	MergeRollups() bool
 }
+
+// TableAlterer is an optional [Dialect] interface for a database that changes
+// a table as a whole, such as DuckDB. When a dialect implements it, [Store]
+// calls AlterTable once for each table of a changed [xdb.ModeLog] schema, and
+// [Dialect.DDL] does not receive the field and index changes of a log.
+type TableAlterer interface {
+	// AlterTable returns the statements that change the table of cur to that
+	// of want. renamed maps new field names to old ones.
+	AlterTable(cur, want xdb.SchemaDef, renamed map[string]string) ([]string, error)
+}

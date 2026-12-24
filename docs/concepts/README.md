@@ -18,7 +18,9 @@ XDB gives Go programs and the `xdb` CLI one schema and one URI grammar over plai
 
 - [Records](records.md): Immutable record values, copy-on-write updates, and generic struct collections
 
-- [Schemas](schemas.md): Declarative strict and KV schemas, field constraints, and JSON definitions
+- [Schemas](schemas.md): Declarative strict, KV, and log schemas, field constraints, and JSON definitions
+
+- [Logs](logs.md): Append-only schemas with time partitions, idempotency keys, pruning, and compaction
 
 - [Edges](edges.md): Directed single and many relationships, properties, backlinks, and graph traversal
 

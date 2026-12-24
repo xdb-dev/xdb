@@ -212,7 +212,7 @@ func TestRollupDDL(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			_, stmts, err := New(newFakeDialect("?")).planSQL(tc.cur, tc.want, nil)
+			_, stmts, err := New(newFakeDialect("?")).planSQL(tc.cur, tc.want, nil, nil)
 			if err != nil {
 				t.Fatalf("planSQL: %v", err)
 			}
@@ -272,7 +272,7 @@ func TestRollupMerge(t *testing.T) {
 	schema := hitsSchema(dailyRollup(xdb.RollupOnWrite))
 	store := New(mergeDialect{newFakeDialect("$")})
 
-	_, stmts, err := store.planSQL(nil, []xdb.SchemaDef{schema}, nil)
+	_, stmts, err := store.planSQL(nil, []xdb.SchemaDef{schema}, nil, nil)
 	if err != nil {
 		t.Fatalf("planSQL: %v", err)
 	}
@@ -298,5 +298,93 @@ func TestRollupMerge(t *testing.T) {
 		` VALUES (excluded."day", excluded."path", excluded."views", excluded."ms", excluded."max_ms")`
 	if !strings.HasSuffix(got, insert) {
 		t.Errorf("sql  = %s\nwant = ...%s", got, insert)
+	}
+}
+
+// execLog is a [Querier] that records the statements of Exec.
+type execLog struct {
+	stmts []string
+	args  []any
+}
+
+func (l *execLog) Exec(_ context.Context, query string, args ...any) error {
+	l.stmts = append(l.stmts, query)
+	l.args = append(l.args, args...)
+	return nil
+}
+
+func (l *execLog) Query(context.Context, string, []any, []xdb.Kind, func([]any) error) error {
+	return nil
+}
+
+func TestPruneLogRollups(t *testing.T) {
+	const (
+		cut     = "cut"     // deletes the buckets before the cutoff
+		rebuild = "rebuild" // aggregates the records that are left
+	)
+	monday := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC) // starts a month too
+	tuesday := monday.AddDate(0, 0, 1)
+	before := func(at time.Time) xdb.PruneOptions { return xdb.PruneOptions{BeforeTime: at} }
+	bucket := func(b xdb.TimeBucket) []xdb.RollupOption {
+		return []xdb.RollupOption{xdb.Bucket("_ts", b, "start"), xdb.Group("path")}
+	}
+
+	cases := []struct {
+		name string
+		keys []xdb.RollupOption
+		opts xdb.PruneOptions
+		want string
+	}{
+		{"day", bucket(xdb.BucketDay), before(tuesday), cut},
+		{"day in another zone", bucket(xdb.BucketDay), before(tuesday.In(time.FixedZone("", 19800))), cut},
+		{"local midnight", bucket(xdb.BucketDay), before(time.Date(2026, 6, 2, 0, 0, 0, 0, time.FixedZone("", 19800))), rebuild},
+		{"within a day", bucket(xdb.BucketDay), before(tuesday.Add(12 * time.Hour)), rebuild},
+		{"just after a day", bucket(xdb.BucketDay), before(tuesday.Add(1)), rebuild},
+		{"hour", bucket(xdb.BucketHour), before(tuesday.Add(time.Hour)), cut},
+		{"minute", bucket(xdb.BucketMinute), before(tuesday.Add(time.Minute)), cut},
+		{"week", bucket(xdb.BucketWeek), before(monday), cut},
+		{"within a week", bucket(xdb.BucketWeek), before(tuesday), rebuild},
+		{"month", bucket(xdb.BucketMonth), before(monday), cut},
+		{"within a month", bucket(xdb.BucketMonth), before(tuesday), rebuild},
+		{
+			"second bucket",
+			[]xdb.RollupOption{xdb.Bucket("_ts", xdb.BucketMonth), xdb.Bucket("_ts", xdb.BucketDay, "start")},
+			before(tuesday),
+			cut,
+		},
+		{"seq", bucket(xdb.BucketDay), xdb.PruneOptions{BeforeSeq: 9}, rebuild},
+		{"seq and time", bucket(xdb.BucketDay), xdb.PruneOptions{BeforeSeq: 9, BeforeTime: tuesday}, rebuild},
+		{"no bucket", []xdb.RollupOption{xdb.Group("path")}, before(tuesday), rebuild},
+		{"plain time group", []xdb.RollupOption{xdb.Group("_ts", "at")}, before(tuesday), rebuild},
+		{"bucket of a field", []xdb.RollupOption{xdb.Bucket("at", xdb.BucketDay)}, before(tuesday), rebuild},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rollup := append([]xdb.RollupOption{xdb.Metrics(xdb.CountAll("n"))}, tc.keys...)
+			def := hitsSchema(xdb.ModeLog, xdb.Rollup("r", rollup...))
+			a := Analytics{Exprs: newFakeDialect("$")}
+			var got execLog
+			if err := a.PruneLog(t.Context(), &got, newLayout(def).analyticsTable(), tc.opts); err != nil {
+				t.Fatalf("PruneLog: %v", err)
+			}
+
+			if tc.want == cut {
+				want := []string{`DELETE FROM "hits_rollup_r" WHERE "start" < $1`}
+				if !reflect.DeepEqual(got.stmts, want) {
+					t.Errorf("statements = %q, want %q", got.stmts, want)
+				}
+				wantArgs := []any{tc.opts.BeforeTime.UTC()}
+				if !reflect.DeepEqual(got.args, wantArgs) {
+					t.Errorf("args = %v, want %v", got.args, wantArgs)
+				}
+				return
+			}
+			isRebuild := len(got.stmts) == 2 &&
+				got.stmts[0] == `DELETE FROM "hits_rollup_r"` &&
+				strings.HasPrefix(got.stmts[1], `INSERT INTO "hits_rollup_r"`)
+			if !isRebuild {
+				t.Errorf("statements = %q, want a rebuild", got.stmts)
+			}
+		})
 	}
 }

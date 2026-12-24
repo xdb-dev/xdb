@@ -42,7 +42,9 @@ func (i Item[T]) Record() Record { return i.rec }
 //
 // Fields tagged `xdb:"_id"` (string), `xdb:"_version"` (integer), and
 // `xdb:"_updated"` ([time.Time]) receive the record ID, version, and update
-// time on reads. Writes ignore them.
+// time on reads. Writes ignore them. On a [ModeLog] schema, fields tagged
+// `xdb:"seq"` (integer) and `xdb:"_ts"` ([time.Time]) receive the log position
+// and the ingestion time.
 type TypedCollection[T any] struct {
 	session   Session
 	schemaURI string
@@ -294,6 +296,7 @@ type structCodec struct {
 	id      int
 	version int
 	updated int
+	ts      int
 }
 
 // codecField maps one struct field to one attribute.
@@ -317,6 +320,7 @@ var metaKinds = map[string]Kind{
 	"_id":      String,
 	"_version": Int,
 	"_updated": Time,
+	tsField:    Time,
 }
 
 func codecOf[T any]() (*structCodec, error) {
@@ -348,6 +352,7 @@ func buildCodec(t reflect.Type) (*structCodec, error) {
 		id:      -1,
 		version: -1,
 		updated: -1,
+		ts:      -1,
 	}
 
 	seen := map[string]bool{}
@@ -422,7 +427,7 @@ func (c *structCodec) addMeta(
 ) error {
 	want, ok := metaKinds[name]
 	if !ok {
-		return codecError(t, "field %s: unknown system attribute %q: want _id, _version, or _updated", sf.Name, name)
+		return codecError(t, "field %s: unknown system attribute %q: want _id, _version, _updated, or _ts", sf.Name, name)
 	}
 	if !supported || kind != want {
 		return codecError(t, "field %s: %s needs a %s field, not %s", sf.Name, name, want, sf.Type)
@@ -433,6 +438,8 @@ func (c *structCodec) addMeta(
 		c.id = index
 	case "_version":
 		c.version = index
+	case tsField:
+		c.ts = index
 	default:
 		c.updated = index
 	}
@@ -508,6 +515,22 @@ func (c *structCodec) encode(v reflect.Value) ([]AttrPair, error) {
 	return pairs, nil
 }
 
+// encodeEntry encodes v as an entry of a [ModeLog] schema, without the stamped
+// seq.
+func encodeEntry[T any](v T) (Record, error) {
+	codec, err := codecOf[T]()
+	if err != nil {
+		return Record{}, err
+	}
+
+	attrs, err := codec.encode(reflect.ValueOf(v))
+	if err != nil {
+		return Record{}, err
+	}
+	attrs = slices.DeleteFunc(attrs, func(a AttrPair) bool { return a.name == seqField })
+	return NewEntry(attrs...)
+}
+
 func encodeField(f codecField, fv reflect.Value) (Value, error) {
 	if f.ptr {
 		if fv.IsNil() {
@@ -577,7 +600,10 @@ func decodeAs[T any](c *structCodec, rec Record) (T, error) {
 // decode sets the fields of the settable struct dst from rec.
 func (c *structCodec) decode(rec Record, dst reflect.Value) error {
 	for _, f := range c.fields {
-		v, _ := rec.Get(f.name)
+		v, ok := rec.Get(f.name)
+		if !ok && f.name == seqField {
+			v, _ = logField(rec, seqField)
+		}
 		if err := decodeField(f, v, dst.Field(f.index)); err != nil {
 			return fieldError(f.name, err)
 		}
@@ -591,6 +617,7 @@ func (c *structCodec) decode(rec Record, dst reflect.Value) error {
 		{c.id, String, StringVal(rec.URI().ID())},
 		{c.version, Int, IntVal(rec.Version())},
 		{c.updated, Time, TimeVal(rec.Updated())},
+		{c.ts, Time, TimeVal(rec.Timestamp())},
 	}
 	for _, m := range meta {
 		if m.index < 0 {

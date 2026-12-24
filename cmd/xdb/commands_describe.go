@@ -268,7 +268,7 @@ func (a *app) describeSchemaFormat() error {
 		summary string
 	}{
 		{"name", `"posts" or "billing/invoices"`, "required in schema files; inferred from --uri in schemas create"},
-		{"mode", `"strict" (default) | "kv"`, "strict declares typed columns; kv stores arbitrary attrs (no fields or single edges)"},
+		{"mode", `"strict" (default) | "kv" | "log"`, "strict declares typed columns; kv stores arbitrary attrs (no fields or single edges); log is append-only, with seq and _ts on every record"},
 		{"description", "string", "optional schema description"},
 		{"fields.<name>.type", "string|int|float|bool|bytes|time|json", "required field value type"},
 		{"fields.<name>.required", "bool", "reject create/put when omitted or null"},
@@ -279,9 +279,13 @@ func (a *app) describeSchemaFormat() error {
 		{"edges.<name>.target", `"users" | "*"`, "target schema name in same namespace, or * for polymorphic"},
 		{"edges.<name>.cardinality", `"many" (default) | "single"`, "single = 1:1/N:1 FK column; many = <schema>_edges table"},
 		{"edges.<name>.required", "bool", "single edges only: reject create/put when omitted"},
-		{"rollups.<name>.mode", `"on_write" (default) | "on_compact"`, "on_write updates <schema>_rollup_<name> in each write; on_compact leaves it to the backend"},
+		{"rollups.<name>.mode", `"on_write" (default) | "on_compact"`, "on_write updates <schema>_rollup_<name> in each write; on_compact fills it only in xdb compact (log only)"},
 		{"rollups.<name>.groups", `[{"field":"at","bucket":"day","as":"day"}]`, "grouping keys; bucket is minute, hour, day, week, or month; as names the column"},
 		{"rollups.<name>.metrics", `[{"op":"sum","field":"ms","as":"ms"}]`, "count, sum, min, or max; count takes no field"},
+		{"indexes", `[["path","_ts"],["props.utm.source"]]`, "strict and log: compound indexes over fields, seq, _ts, and dot paths into json fields"},
+		{"partition.field", `"_ts"`, "log only: split the log into one table per period"},
+		{"partition.interval", `"hour" | "day" | "month"`, "log only: length of one partition; prune drops whole partitions"},
+		{"idempotency_key", "string field name", "log only: an append that repeats a stored key returns the stored record"},
 	}
 
 	items := make([]any, 0, len(keys))
@@ -305,6 +309,7 @@ func (a *app) describeBatchFormat() error {
 	}{
 		{"put", `{"op":"put","uri":"posts/p-1","data":{"title":"Hi","author":"u-1"},"if_version":1}`, "create or replace a record (if_version optional)"},
 		{"patch", `{"op":"patch","uri":"posts/p-1","data":{"status":"published"},"if_version":1}`, "partial update; null unsets an attribute"},
+		{"append", `{"op":"append","uri":"events","data":{"name":"signup"}}`, "add a record to a log schema; returns its seq and ts"},
 		{"delete", `{"op":"delete","uri":"posts/p-1"}`, "delete a record (or uri#attr for one attribute)"},
 		{"link", `{"op":"link","src":"posts/p-1","edge":"tags","dst":"tags/go","props":{"by":"ravi"}}`, "create or update an edge (uri/target aliases also accepted)"},
 		{"unlink", `{"op":"unlink","src":"posts/p-1","edge":"tags","dst":"tags/go"}`, "remove an edge (uri/target aliases also accepted)"},

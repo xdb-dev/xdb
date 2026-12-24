@@ -68,7 +68,7 @@ func compareRecords(a, b xdb.Record, terms []orderTerm) int {
 }
 
 // recordField returns the attribute field of rec, or the system field id,
-// _version, or _updated when rec has no attribute of that name.
+// _version, _updated, seq, or _ts when rec has no attribute of that name.
 func recordField(rec xdb.Record, field string) (xdb.Value, bool) {
 	if v, ok := rec.Get(field); ok && !v.IsNull() {
 		return v, true
@@ -81,6 +81,10 @@ func recordField(rec xdb.Record, field string) (xdb.Value, bool) {
 		return xdb.IntVal(rec.Version()), true
 	case "_updated":
 		return xdb.TimeVal(rec.Updated()), true
+	case "seq":
+		return xdb.IntVal(rec.Seq()), rec.Seq() != 0
+	case "_ts":
+		return xdb.TimeVal(rec.Timestamp()), rec.Seq() != 0
 	}
 	return xdb.Value{}, false
 }

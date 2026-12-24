@@ -38,7 +38,24 @@ type Store struct {
 	ns      *namespaces
 	stmts   *stmtCaches
 	schemas *schemaCaches
+	closed  *closeSignal
 	tx      *txScope // nil outside [Store.Tx]
+}
+
+// closeSignal stops the watches of a store when it closes. All tx-scoped
+// stores share the signal of their root store.
+type closeSignal struct {
+	once sync.Once
+	done chan struct{}
+}
+
+func (s *Store) isClosed() bool {
+	select {
+	case <-s.closed.done:
+		return true
+	default:
+		return false
+	}
 }
 
 // namespaces remembers which namespace databases are initialized. All
@@ -68,6 +85,9 @@ func New(d Dialect) *Store {
 		},
 		stmts:   newStmtCaches(),
 		schemas: newSchemaCaches(),
+		closed: &closeSignal{
+			done: make(chan struct{}),
+		},
 	}
 }
 
@@ -77,6 +97,7 @@ func (s *Store) Close() error {
 	if s.tx != nil {
 		return nil
 	}
+	s.closed.once.Do(func() { close(s.closed.done) })
 	s.schemas.close()
 	s.stmts.close()
 	return s.dialect.Close()
@@ -87,8 +108,25 @@ func (s *Store) ListNamespaces(ctx context.Context) ([]string, error) {
 	return s.dialect.ListNamespaces(ctx)
 }
 
-// Watch streams change events through [Dialect.Watch].
+// Watch streams change events through [Dialect.Watch]. A scope in an
+// [xdb.ModeLog] schema streams the records of the log from its own tables, and
+// [xdb.IncludeLogs] merges those of every log into the events of a namespace.
 func (s *Store) Watch(ctx context.Context, scope xdb.URI, opts xdb.WatchOptions) iter.Seq2[xdb.Event, error] {
+	if opts.IncludeLogs && scope.Schema() == "" {
+		return s.watchMerged(ctx, scope.NS(), opts.Since, opts.Filter)
+	}
+
+	isLog, err := s.watchesLog(ctx, scope)
+	if err != nil {
+		return func(yield func(xdb.Event, error) bool) {
+			if ctx.Err() == nil {
+				yield(xdb.Event{}, err)
+			}
+		}
+	}
+	if isLog {
+		return s.watchLog(ctx, scope, opts)
+	}
 	return s.dialect.Watch(ctx, scope, opts)
 }
 
@@ -282,6 +320,7 @@ func (s *Store) Tx(ctx context.Context, ns string, fn func(tx xdb.Driver) error)
 		ns:      s.ns,
 		stmts:   s.stmts,
 		schemas: s.schemas,
+		closed:  s.closed,
 		tx:      scope,
 	}
 
