@@ -86,10 +86,19 @@ func (s *Store) PutRecords(ctx context.Context, recs []xdb.Record) ([]xdb.Record
 			}
 
 			groupRecs := make([]xdb.Record, len(group))
+			ids := make([]string, len(group))
 			for i, it := range group {
 				groupRecs[i] = it.rec
+				ids[i] = it.rec.URI().ID()
 			}
-			saved, evs, err := s.rowPutMany(ctx, q, l, groupRecs)
+
+			var saved []xdb.Record
+			var evs []eventRow
+			err := s.withRollups(ctx, q, l, ids, func() error {
+				var err error
+				saved, evs, err = s.rowPutMany(ctx, q, l, groupRecs)
+				return err
+			})
 			if err != nil {
 				return err
 			}
@@ -308,7 +317,12 @@ func (s *Store) DeleteRecords(ctx context.Context, uris []xdb.URI) error {
 		for _, name := range parentFirst {
 			l := layouts[name]
 
-			deletedIDs, err := s.deleteTableIDs(ctx, q, l, bySchema[name])
+			var deletedIDs []string
+			err := s.withRollups(ctx, q, l, bySchema[name], func() error {
+				var err error
+				deletedIDs, err = s.deleteTableIDs(ctx, q, l, bySchema[name])
+				return err
+			})
 			if err != nil {
 				return err
 			}

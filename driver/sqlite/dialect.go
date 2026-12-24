@@ -333,3 +333,61 @@ func (d *dialect) WalkSQL(edgeTable string, maxDepth int) string {
 func quoteLiteral(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", "''") + "'"
 }
+
+// JSONExtractExpr reads path with json_extract, which returns an SQL number
+// for a JSON number, 1 or 0 for a bool, and NULL for a JSON null.
+func (d *dialect) JSONExtractExpr(col string, path []string, kind xdb.Kind) string {
+	at := jsonPath(path)
+	extract := "json_extract(" + col + ", " + at + ")"
+	if kind != xdb.JSON {
+		return extract
+	}
+
+	// json_quote turns the SQL value back into JSON. json_extract loses the
+	// type of a bool, and a whole REAL prints as 1.0.
+	jsonType := "json_type(" + col + ", " + at + ")"
+	isWhole := jsonType + " = 'real' AND abs(" + extract + ") <= 9007199254740992" +
+		" AND " + extract + " = CAST(" + extract + " AS INTEGER)"
+	return "CASE WHEN " + extract + " IS NULL THEN NULL" +
+		" WHEN " + jsonType + " IN ('true', 'false') THEN " + jsonType +
+		" WHEN " + isWhole + " THEN json_quote(CAST(" + extract + " AS INTEGER))" +
+		" ELSE json_quote(" + extract + ") END"
+}
+
+// JSONKindExpr tests the json_type of the value at path.
+func (d *dialect) JSONKindExpr(col string, path []string, kind xdb.Kind) string {
+	jsonType := "json_type(" + col + ", " + jsonPath(path) + ")"
+	switch kind {
+	case xdb.Bool:
+		return jsonType + " IN ('true', 'false')"
+	case xdb.Int, xdb.Float:
+		return jsonType + " IN ('integer', 'real')"
+	default:
+		return jsonType + " = 'text'"
+	}
+}
+
+// jsonPath returns path as a JSON path literal, such as '$.utm.source'.
+func jsonPath(path []string) string {
+	return quoteLiteral(strings.Join(append([]string{"$"}, path...), "."))
+}
+
+// TimeBucketExpr cuts the fixed-width text of [timeLayout] at the bucket and
+// completes it with zeros.
+func (d *dialect) TimeBucketExpr(col string, bucket xdb.TimeBucket) string {
+	const midnight = "T00:00:00.000000000Z"
+
+	switch bucket {
+	case xdb.BucketMinute:
+		return "(substr(" + col + ", 1, 16) || ':00.000000000Z')"
+	case xdb.BucketHour:
+		return "(substr(" + col + ", 1, 13) || ':00:00.000000000Z')"
+	case xdb.BucketWeek:
+		// The next Sunday, or the day itself on a Sunday, less six days.
+		return "(date(substr(" + col + ", 1, 10), 'weekday 0', '-6 days') || '" + midnight + "')"
+	case xdb.BucketMonth:
+		return "(substr(" + col + ", 1, 7) || '-01" + midnight + "')"
+	default:
+		return "(substr(" + col + ", 1, 10) || '" + midnight + "')"
+	}
+}

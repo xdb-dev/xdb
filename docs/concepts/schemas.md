@@ -77,6 +77,10 @@ invoices := xdb.Schema("billing/invoices",
 - KV mode rules: a `ModeKV` schema cannot declare `fields` or `Single` edges. It can declare `Many` edges, which are stored in `<schema>_edges`.
 - Edge constraints: an edge name cannot collide with a field name. A `Single` edge `<edge>` stores its target ID in column `<edge>_id`, so it cannot collide with a field named `<edge>_id`. A `Single` edge cannot target `"*"`, and only a `Single` edge can be `Required`.
 
+## Rollups
+
+`xdb.Rollup(name, opts...)` declares a pre-aggregated table `<schema>_rollup_<name>` of a `ModeStrict` schema. [Analytics](analytics.md) covers its groups, metrics, and modes. In JSON, rollups are the `rollups` object of the schema.
+
 ## Declarative JSON Format
 
 Schemas serialize cleanly to and from JSON for declarative `schemas/*.json` directories and the `_xdb_schemas` catalog. Use `xdb.ParseSchemaJSON(data)` to decode with unknown-field rejection and run `Validate()` in one step:
@@ -129,5 +133,7 @@ xdb schemas rm prefs
 - [Edges](edges.md): `Single`, `Many`, and polymorphic `"*"` edge declarations
 
 - [Migrations](migrations.md): `Store.Plan`, `Store.Apply`, and `xdb schema diff` / `apply`
+
+- [Analytics](analytics.md): Aggregates and rollup tables
 
 - [Ejectability](ejectability.md): Exact DDL produced for strict and KV schemas

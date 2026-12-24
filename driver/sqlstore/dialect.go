@@ -13,6 +13,41 @@ import (
 	"github.com/xdb-dev/xdb"
 )
 
+// Exprs is the part of a [Dialect] that encodes values and writes SQL
+// expressions. [CompileFilter] and [Analytics] need nothing else.
+type Exprs interface {
+	Placeholder(n int) string                                      // "?" vs "$1"
+	SQLType(k xdb.Kind) string                                     // "TEXT" vs "TIMESTAMPTZ"/"JSONB"
+	EncodeValue(v xdb.Value) (any, error)                          // e.g. time -> RFC3339Nano TEXT vs time.Time
+	DecodeValue(k xdb.Kind, raw any) (xdb.Value, error)            // inverse of EncodeValue
+	ContainsExpr(col, param string) string                         // instr vs strpos
+	IContainsExpr(col, param string) string                        // case-insensitive substring match
+	StartsWithExpr(col, param string) string                       // case-sensitive prefix match
+	EndsWithExpr(col, param string) string                         // case-sensitive suffix match
+	InExpr(col string, startParam int, vals []any) (string, []any) // IN (?,?) vs = ANY($1)
+
+	// JSONExtractExpr returns the value at path inside the JSON column col,
+	// or the whole document for an empty path. It is NULL for a missing key,
+	// a JSON null, and a step into anything but an object. Path segments
+	// match [a-zA-Z0-9_-]+ and name object keys, never array indexes.
+	//
+	// kind selects the SQL type: xdb.String is text, and the text of a value
+	// of another kind; xdb.Int and xdb.Float are a number that keeps its
+	// fraction; xdb.Bool is a bool in the form of EncodeValue; and xdb.JSON is
+	// a normalized document, equal for equal scalars (1 and 1.0). Except for
+	// xdb.String and xdb.JSON, the result for a value of another kind is
+	// unspecified but not an error: [Exprs.JSONKindExpr] tells them apart.
+	JSONExtractExpr(col string, path []string, kind xdb.Kind) string
+
+	// JSONKindExpr returns the condition that the value at path has kind:
+	// xdb.String, xdb.Bool, or a number for xdb.Int and xdb.Float.
+	JSONKindExpr(col string, path []string, kind xdb.Kind) string
+
+	// TimeBucketExpr returns the start of the UTC bucket that holds the time
+	// column col, as [xdb.TimeBucket.Truncate] computes it.
+	TimeBucketExpr(col string, bucket xdb.TimeBucket) string
+}
+
 // Dialect encapsulates the SQL, type-encoding, error-classification, and
 // namespace-database differences between relational backends (SQLite,
 // Postgres, DuckDB, etc.).
@@ -41,21 +76,14 @@ type Dialect interface {
 	AfterWriteTx(ctx context.Context, tx *sql.Tx) error // e.g. PG NOTIFY xdb_changes inside tx
 
 	// Value encoding & SQL dialect expressions.
-	Placeholder(n int) string                                      // "?" vs "$1"
-	SQLType(k xdb.Kind) string                                     // "TEXT" vs "TIMESTAMPTZ"/"JSONB"
-	EncodeValue(v xdb.Value) (any, error)                          // e.g. time -> RFC3339Nano TEXT vs time.Time
-	DecodeValue(k xdb.Kind, raw any) (xdb.Value, error)            // inverse of EncodeValue
-	ContainsExpr(col, param string) string                         // instr vs strpos
-	IContainsExpr(col, param string) string                        // case-insensitive substring match
-	StartsWithExpr(col, param string) string                       // case-sensitive prefix match
-	EndsWithExpr(col, param string) string                         // case-sensitive suffix match
-	InExpr(col string, startParam int, vals []any) (string, []any) // IN (?,?) vs = ANY($1)
+	Exprs
 
 	// DDL returns the statements for one change. def is the desired schema,
 	// or the current schema for [xdb.ChangeDropSchema]. Creating a schema
 	// creates its <schema>_edges table when [HasEdgesTable] holds, and a
 	// change that adds the first many edge creates it too. The statements
-	// must not touch _xdb_schemas: [Store] writes the catalog.
+	// must not touch _xdb_schemas: [Store] writes the catalog. [Store] also
+	// writes every rollup table, so DDL receives no rollup change.
 	DDL(change xdb.Change, def *xdb.SchemaDef) ([]string, error)
 
 	// WalkSQL returns a cycle-safe WITH RECURSIVE query over edgeTable that
@@ -76,4 +104,11 @@ type Dialect interface {
 // Invalid namespace names or a closed driver return an error.
 type NamespaceChecker interface {
 	HasNamespace(ns string) (bool, error)
+}
+
+// RollupMerger is an optional [Dialect] interface for a database that cannot
+// upsert on an expression index, such as DuckDB. When MergeRollups returns
+// true, [Store] sets [Analytics.Merge].
+type RollupMerger interface {
+	MergeRollups() bool
 }

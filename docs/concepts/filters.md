@@ -6,7 +6,7 @@ package: github.com/xdb-dev/xdb, github.com/xdb-dev/xdb/driver/sqlstore
 
 # Filters
 
-An `xdb.Filter` selects records, links, or events in `Store.List`, `Store.Scan`, `Store.Neighbors`, `Store.Backlinks`, `Store.Watch`, and the `List` and `Scan` methods of `Collection`. Build a filter from JSON (`xdb.ParseFilter`, `xdb.FilterJSON`, or CLI `--filter`) or from typed Go constructors (`xdb.Eq`, `xdb.Gte`, `xdb.And`).
+An `xdb.Filter` selects records, links, or events in `Store.List`, `Store.Scan`, `Store.Count`, `Store.Aggregate`, `Store.Neighbors`, `Store.Backlinks`, `Store.Watch`, and the `List` and `Scan` methods of `Collection`. Build a filter from JSON (`xdb.ParseFilter`, `xdb.FilterJSON`, or CLI `--filter`) or from typed Go constructors (`xdb.Eq`, `xdb.Gte`, `xdb.And`).
 
 ```mermaid
 flowchart LR
@@ -28,6 +28,7 @@ flowchart LR
 {"status": {"in": ["published", "featured"]}, "subtitle": {"is_null": false}}
 {"$or": [{"author": "u-1"}, {"title": {"contains": "SQL"}}]}
 {"$not": {"status": "draft"}}
+{"props.utm_source": "hn"}
 ```
 
 Parsing rules:
@@ -78,6 +79,24 @@ page, _ := store.List(ctx, "posts",
 )
 ```
 
+## JSON Paths
+
+A dotted field reads a value inside a `JSON` field. `props.utm.source` reads the key `source` of the object `utm` in the field `props`:
+
+```go
+page, _ := store.List(ctx, "views",
+	xdb.Eq("props.utm.source", "hn"),
+	xdb.Gt("props.cart.total", 10),
+)
+```
+
+- Each segment after the field matches `[a-zA-Z0-9_-]+` and names an object key. A path does not index arrays. Any other path returns `xdb.ErrInvalidFilter`.
+- A missing key and a JSON `null` are null, and the NULL rules below apply.
+- A value compares with an operand of its own JSON type: string, number, or bool. JSON has one number type, so `1` equals `1.0`. A value of another type matches only `ne`.
+- On a KV schema, an attribute whose name is the whole dotted field, such as `ui.theme`, comes first.
+
+SQLite compiles a path to `json_extract(props, '$.utm.source')`, and Postgres compiles it to `props#>>'{utm,source}'` with byte-order collation, or to a cast of that text for a number or bool. An index on the same expression serves the filter.
+
 ## Evaluation and SQL NULL Semantics
 
 In-memory evaluation (`filter.Match(rec)`) and SQL compilation (`sqlstore`) share identical semantics:
@@ -89,7 +108,7 @@ In-memory evaluation (`filter.Match(rec)`) and SQL compilation (`sqlstore`) shar
 
 ## SQL Pushdown vs In-Memory Matching
 
-- Strict column tables (`ModeStrict`): every field resolves to its typed SQL column (`id`, declared fields, `<edge>_id` for `Single` edges, `_version`, `_updated`). Referencing an undeclared field returns `xdb.ErrInvalidFilter`.
+- Strict column tables (`ModeStrict`): every field resolves to its typed SQL column (`id`, declared fields, `<edge>_id` for `Single` edges, `_version`, `_updated`), or to a path inside its `JSON` column. Referencing an undeclared field returns `xdb.ErrInvalidFilter`.
 - KV tables (`ModeKV`) and unhydrated edge links: `sqlstore` evaluates `Filter.Match` in memory and sorts stably with `id ASC` as the tiebreaker.
 
 In the CLI:
@@ -104,6 +123,8 @@ xdb links posts/p-1 tags --include-records --filter '{"label":{"starts_with":"G"
 - [Types](types.md): Value kinds and time formatting
 
 - [Schemas](schemas.md): Indexed fields, strict mode, and KV mode
+
+- [Analytics](analytics.md): Filters on counts and aggregates
 
 - [Stores](stores.md): `ListOptions`, `OrderBy`, `Limit`, `Offset`, and `Page[T]`
 

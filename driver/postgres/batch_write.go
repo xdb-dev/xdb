@@ -84,10 +84,19 @@ func (s *Driver) PutRecords(ctx context.Context, recs []xdb.Record) ([]xdb.Recor
 			}
 
 			groupRecs := make([]xdb.Record, len(group))
+			ids := make([]string, len(group))
 			for i, it := range group {
 				groupRecs[i] = it.rec
+				ids[i] = it.rec.URI().ID()
 			}
-			saved, evs, err := s.rowPutMany(ctx, tx, l, groupRecs)
+
+			var saved []xdb.Record
+			var evs []pgEventRow
+			err = s.withRollups(ctx, tx, l, ids, func() error {
+				var putErr error
+				saved, evs, putErr = s.rowPutMany(ctx, tx, l, groupRecs)
+				return putErr
+			})
 			if err != nil {
 				return err
 			}
@@ -283,27 +292,14 @@ func (s *Driver) DeleteRecords(ctx context.Context, uris []xdb.URI) error {
 			}
 			l := newLayout(def)
 
-			rows, err := tx.Query(ctx, "DELETE FROM "+l.table+" WHERE id = ANY($1) RETURNING id", bySchema[name])
-			if err != nil {
-				return s.classify(err)
-			}
-			seenDel := map[string]bool{}
 			var deletedIDs []string
-			for rows.Next() {
-				var id string
-				if err := rows.Scan(&id); err != nil {
-					rows.Close()
-					return s.classify(err)
-				}
-				if !seenDel[id] {
-					seenDel[id] = true
-					deletedIDs = append(deletedIDs, id)
-				}
-			}
-			err = rows.Err()
-			rows.Close()
+			err = s.withRollups(ctx, tx, l, bySchema[name], func() error {
+				var delErr error
+				deletedIDs, delErr = s.deleteTableIDs(ctx, tx, l, bySchema[name])
+				return delErr
+			})
 			if err != nil {
-				return s.classify(err)
+				return err
 			}
 			if len(deletedIDs) == 0 {
 				continue
@@ -370,6 +366,29 @@ func (s *Driver) DeleteRecords(ctx context.Context, uris []xdb.URI) error {
 		s.queueEvents(batch, events)
 		return s.sendWrite(ctx, tx, batch)
 	})
+}
+
+// deleteTableIDs deletes the records ids of l and returns the IDs that existed.
+func (s *Driver) deleteTableIDs(ctx context.Context, tx pgx.Tx, l *layout, ids []string) ([]string, error) {
+	rows, err := tx.Query(ctx, "DELETE FROM "+l.table+" WHERE id = ANY($1) RETURNING id", ids)
+	if err != nil {
+		return nil, s.classify(err)
+	}
+	defer rows.Close()
+
+	seen := map[string]bool{}
+	var deleted []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, s.classify(err)
+		}
+		if !seen[id] {
+			seen[id] = true
+			deleted = append(deleted, id)
+		}
+	}
+	return deleted, s.classify(rows.Err())
 }
 
 func (s *Driver) queueEvents(batch *pgx.Batch, events []pgEventRow) {

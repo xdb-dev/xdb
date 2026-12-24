@@ -37,12 +37,12 @@ pgDrv, _ := postgres.Open("postgres://user@localhost:5432")
 
 ## Store vs Session
 
-`*xdb.Store` and `*xdb.Tx` both implement `xdb.Session`, the 16-method interface for reading and writing [records](records.md), fields, and [edges](edges.md):
+`*xdb.Store` and `*xdb.Tx` both implement `xdb.Session`, the 18-method interface for reading and writing [records](records.md), fields, and [edges](edges.md):
 
 | Category | Methods on `Session` (`*Store` and `*Tx`) | Methods on `*Store` Only |
 | -------- | ----------------------------------------- | ------------------------ |
 | Namespaces & Schemas | | `ListNamespaces`, `Define`, `GetSchema`, `ListSchemas`, `DeleteSchema`, `Plan`, `Apply` |
-| Records & Fields | `Get`, `GetMany`, `GetField`, `List`, `Scan`, `Put`, `PutMany`, `Patch`, `Delete`, `DeleteMany`, `DeleteField` | |
+| Records & Fields | `Get`, `GetMany`, `GetField`, `List`, `Scan`, `Count`, `Aggregate`, `Put`, `PutMany`, `Patch`, `Delete`, `DeleteMany`, `DeleteField` | |
 | Edges & Graph | `Link`, `Unlink`, `Neighbors`, `Backlinks`, `Walk` | |
 | Transactions & Lifecycle | | `Tx`, `Watch`, `Close` |
 
@@ -57,6 +57,8 @@ Operation options are concrete value types that callers and drivers can inspect 
 | `Get`, `GetMany` | `GetOption` / `GetOptions` | `xdb.Expand{"author"}` |
 | `Put`, `Patch`, `Delete`, `DeleteField` | `WriteOption` / `WriteOptions` | `xdb.IfVersion(3)` |
 | `List`, `Scan`, `Neighbors`, `Backlinks` | `ListOption` / `ListOptions` | `xdb.Filter` (`xdb.Eq(...)`), `xdb.FilterJSON(raw)`, `xdb.OrderBy{"-_updated"}`, `xdb.Limit(20)`, `xdb.Offset(40)`, `xdb.IncludeRecords`, `xdb.After(cursor)` and `xdb.Expand{"author"}` (`List` and `Scan` only) |
+| `Count` | `ListOption` / `ListOptions` | `xdb.Filter`, `xdb.FilterJSON(raw)` |
+| `Aggregate` | `AggOption` / `AggOptions` | `xdb.Filter`, `xdb.FilterJSON(raw)`, `xdb.GroupBy(...)`, `xdb.Metrics(...)`, `xdb.OrderBy{"-views"}`, `xdb.Limit(50)` |
 | `Link` | `LinkOption` / `LinkOptions` | `xdb.Props{xdb.Attr("role", "owner")}` |
 | `Walk` | `WalkOption` / `WalkOptions` | `xdb.MaxDepth(5)` |
 | `Apply` | `ApplyOption` / `ApplyOptions` | `xdb.AllowDestructive`, `xdb.DryRun` |
@@ -71,6 +73,7 @@ Before an operation reaches the driver, `Store` enforces shared rules across eve
 - Partial writes on `Patch` and `DeleteField`: type-checks present attributes, applies no defaults, and rejects unsetting (`Attr(name, nil)` or `DeleteField`) any `Required` field or `Required` `Single` edge (`ErrSchemaViolation`).
 - Edges on `Link` and `Unlink`: verifies the edge is declared with cardinality `Many` and checks that `dst` matches the declared target schema and namespace unless `target` is `"*"` (`ErrSchemaViolation`).
 - Filters: parses all `FilterJSON` options, checks `Filter.Err()`, and combines multiple filters with `xdb.And` (`ErrInvalidFilter`).
+- Aggregates: checks every group, metric, and order alias against the schema (`ErrInvalidArgument`).
 - Capability fallbacks: when a driver omits `WalkDriver`, `Store.Walk` runs a cycle-safe BFS over `Driver.Neighbors`. When a driver omits `MigrationDriver`, `Store.Plan` uses `xdb.DiffSchemas` and `Store.Apply` updates schema metadata via `DefineSchema` and `DeleteSchema`.
 
 ## Pagination and Ordering
@@ -159,6 +162,8 @@ EOF
 - [Drivers](drivers.md): How `sqlite`, `postgres`, and `sqlstore` implement persistence
 
 - [Records](records.md): `Record` and `TypedCollection[T]`
+
+- [Analytics](analytics.md): `Count`, `Aggregate`, and rollups
 
 - [Filters](filters.md): `Filter`, `FilterJSON`, and three-valued NULL matching
 

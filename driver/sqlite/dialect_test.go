@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/xdb-dev/xdb"
+	"github.com/xdb-dev/xdb/driver/sqlstore"
 )
 
 // memoryDB returns the database of a fresh ":memory:" dialect.
@@ -273,4 +274,68 @@ func queryIDs(t *testing.T, db *sql.DB, query string, args ...any) []string {
 	}
 	require.NoError(t, rows.Err())
 	return ids
+}
+
+func TestJSONExtractExpr(t *testing.T) {
+	d, db := memoryDB(t)
+	exec(t, db,
+		"CREATE TABLE s (id TEXT PRIMARY KEY, v TEXT) STRICT",
+		`INSERT INTO s VALUES ('a', '{"x":{"y-1":"hn"},"n":1.0}'), ('b', '{"x":{"y-1":null},"n":true}'), ('c', '[1]'), ('d', NULL)`,
+	)
+
+	assert.Equal(t, "json_extract(v, '$.x.y-1')", d.JSONExtractExpr("v", []string{"x", "y-1"}, xdb.String))
+	assert.Equal(t, []string{"a"}, queryIDs(t, db, "SELECT id FROM s WHERE "+d.JSONExtractExpr("v", []string{"x", "y-1"}, xdb.String)+" = ?1", "hn"))
+	assert.Equal(t, []string{"a"}, queryIDs(t, db, "SELECT id FROM s WHERE "+d.JSONKindExpr("v", []string{"n"}, xdb.Int)))
+	assert.Equal(t, []string{"b"}, queryIDs(t, db, "SELECT id FROM s WHERE "+d.JSONKindExpr("v", []string{"n"}, xdb.Bool)))
+
+	// A normalized document prints a whole number without a fraction, and a
+	// bool as a bool.
+	doc := d.JSONExtractExpr("v", []string{"n"}, xdb.JSON)
+	assert.Equal(t, []string{"a"}, queryIDs(t, db, "SELECT id FROM s WHERE "+doc+" = '1'"))
+	assert.Equal(t, []string{"b"}, queryIDs(t, db, "SELECT id FROM s WHERE "+doc+" = 'true'"))
+	assert.Equal(t, []string{"c", "d"}, queryIDs(t, db, "SELECT id FROM s WHERE "+doc+" IS NULL ORDER BY id"))
+}
+
+func TestJSONPathFilterUsesIndex(t *testing.T) {
+	d, db := memoryDB(t)
+	path := []string{"utm", "source"}
+	exec(t, db,
+		"CREATE TABLE s (id TEXT PRIMARY KEY, props TEXT) STRICT",
+		"CREATE INDEX s_source ON s ("+d.JSONExtractExpr("props", path, xdb.String)+")",
+	)
+
+	resolve := func(field string) (string, xdb.Kind, bool) { return field, xdb.JSON, field == "props" }
+	cond, args, err := sqlstore.CompileFilter(d, xdb.Eq("props.utm.source", "hn"), resolve, nil)
+	require.NoError(t, err)
+
+	var id, parent, unused int
+	var detail string
+	err = db.QueryRowContext(t.Context(), "EXPLAIN QUERY PLAN SELECT id FROM s WHERE "+cond, args...).Scan(&id, &parent, &unused, &detail)
+	require.NoError(t, err)
+	assert.Contains(t, detail, "USING INDEX s_source")
+}
+
+func TestTimeBucketExpr(t *testing.T) {
+	d, db := memoryDB(t)
+
+	times := []time.Time{
+		time.Date(2026, 3, 1, 9, 5, 30, 123, time.UTC), // Sunday
+		time.Date(2026, 3, 2, 0, 0, 0, 0, time.UTC),    // Monday
+		time.Date(2025, 12, 31, 23, 59, 59, 999999999, time.UTC),
+		time.Date(2024, 2, 29, 12, 0, 0, 0, time.UTC),
+	}
+	for _, b := range []xdb.TimeBucket{
+		xdb.BucketMinute, xdb.BucketHour, xdb.BucketDay, xdb.BucketWeek, xdb.BucketMonth,
+	} {
+		for _, at := range times {
+			arg, err := d.EncodeValue(xdb.TimeVal(at))
+			require.NoError(t, err)
+
+			var got string
+			require.NoError(t, db.QueryRowContext(t.Context(), "SELECT "+d.TimeBucketExpr("?1", b), arg).Scan(&got))
+			want, err := d.EncodeValue(xdb.TimeVal(b.Truncate(at)))
+			require.NoError(t, err)
+			assert.Equal(t, want, got, "%s of %s", b, at)
+		}
+	}
 }

@@ -189,6 +189,8 @@ Output defaults to a table on a terminal and JSON on a pipe. Pass `-o json`, `-o
 | `xdb get`            | Read one or more records (`--expand edge`) or a single attribute (`uri#attr`) |
 | `xdb ls`             | List namespaces, schemas, or records (`--filter`, `--order`, `--expand`, `--limit`, `--after`) |
 | `xdb scan`           | Stream every matching record as NDJSON (`--filter`, `--order`, `--limit`, `--after`) |
+| `xdb count`          | Count the records that match `--filter`                                             |
+| `xdb agg`            | Group records and compute metrics (`--group`, `--metric`)                           |
 | `xdb put`            | Create or replace a record (`--if-version N`)                       |
 | `xdb patch`          | Update present attributes; `null` unsets an attribute               |
 | `xdb rm`             | Delete a record or single attribute (`uri#attr`)                    |

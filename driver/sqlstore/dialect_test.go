@@ -253,6 +253,18 @@ func (d *fakeDialect) InExpr(col string, startParam int, vals []any) (string, []
 	return col + " IN (" + strings.Join(marks, ", ") + ")", vals
 }
 
+func (d *fakeDialect) JSONExtractExpr(col string, path []string, kind xdb.Kind) string {
+	return fmt.Sprintf("%s(%s:%s)", kind, col, strings.Join(path, "."))
+}
+
+func (d *fakeDialect) JSONKindExpr(col string, path []string, kind xdb.Kind) string {
+	return fmt.Sprintf("is_%s(%s:%s)", kind, col, strings.Join(path, "."))
+}
+
+func (d *fakeDialect) TimeBucketExpr(col string, bucket xdb.TimeBucket) string {
+	return fmt.Sprintf("bucket_%s(%s)", bucket, col)
+}
+
 // DDL returns one marker statement per change, plus an edge table statement
 // when a created schema declares a many edge.
 func (d *fakeDialect) DDL(change xdb.Change, def *xdb.SchemaDef) ([]string, error) {

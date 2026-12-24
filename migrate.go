@@ -24,13 +24,15 @@ const (
 	ChangeAddEdge      ChangeKind = "add_edge"
 	ChangeDropEdge     ChangeKind = "drop_edge"
 	ChangeAlterEdge    ChangeKind = "alter_edge"
+	ChangeAddRollup    ChangeKind = "add_rollup"
+	ChangeDropRollup   ChangeKind = "drop_rollup"
 )
 
 // Change is an immutable description of one declarative schema diff step.
 type Change struct {
 	kind        ChangeKind
 	schema      URI
-	target      string // field, edge, or index name
+	target      string // field, edge, index, or rollup name
 	detail      string // human-readable summary
 	destructive bool
 }
@@ -117,13 +119,13 @@ func (p Plan) SQL() []string {
 //
 // The result is sorted by schema name. Within one schema, a schema-level
 // change comes first, then field changes in field name order, then edge
-// changes in edge name order.
+// changes in edge name order, then rollup changes in rollup name order.
 //
 // Safe changes keep every existing record valid: create a schema, add an
 // optional field or a field with a default, add a plain index, drop an index,
 // add an optional edge, relax Required, rename a field through
-// [RenamedFrom] to a field of the same kind, and change a description or a
-// default. Destructive changes can lose data or fail on existing records:
+// [RenamedFrom] to a field of the same kind, change a description or a
+// default, and add or drop a rollup. Destructive changes can lose data or fail on existing records:
 // drop a schema, field, or edge, change a field kind or the schema mode, add
 // Required without a default, add a unique index to an existing schema, and
 // change an edge target or cardinality.
@@ -208,6 +210,7 @@ func diffSchema(cur, want SchemaDef) []Change {
 
 	changes = append(changes, diffFields(cur, want)...)
 	changes = append(changes, diffEdges(cur, want)...)
+	changes = append(changes, diffRollups(cur, want)...)
 	return changes
 }
 

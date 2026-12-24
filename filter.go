@@ -539,6 +539,8 @@ func truthOf(b bool) truth {
 // unknown, and only a true result matches. Only is_null tests for a missing
 // attribute. The system fields id, _version, and _updated resolve to the
 // record ID, version, and update time when rec has no attribute of that name.
+// Any other dotted field, such as "props.utm_source", reads the value at that
+// path inside a [JSON] attribute, as [Value.JSONPath] does.
 // A string operand compared with a time attribute is parsed as RFC 3339, and
 // int and float values compare as numbers. A filter with an error never
 // matches.
@@ -683,9 +685,17 @@ func matchString(op FilterOp, s, operand string) bool {
 	}
 }
 
-// lookupFilterField returns the attribute field of rec, or the system field of
-// that name when rec has no such attribute.
+// lookupFilterField returns the attribute field of rec, the system field of
+// that name, or the value at the JSON path field, in that order.
 func lookupFilterField(rec Record, field string) (Value, bool) {
+	if v, ok := lookupFilterAttr(rec, field); ok {
+		return v, true
+	}
+	return recordPathValue(rec, field)
+}
+
+// lookupFilterAttr is [lookupFilterField] without JSON paths.
+func lookupFilterAttr(rec Record, field string) (Value, bool) {
 	if v, ok := rec.Get(field); ok {
 		return v, true
 	}

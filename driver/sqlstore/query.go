@@ -9,13 +9,13 @@ import (
 )
 
 // builder collects the arguments of one parameterized statement and numbers
-// its placeholders through [Dialect.Placeholder].
+// its placeholders through [Exprs.Placeholder].
 type builder struct {
-	d    Dialect
+	d    Exprs
 	args []any
 }
 
-func newBuilder(d Dialect) *builder {
+func newBuilder(d Exprs) *builder {
 	return &builder{d: d}
 }
 
@@ -43,7 +43,7 @@ func (b *builder) bindValue(v xdb.Value) (string, error) {
 	return b.bind(arg), nil
 }
 
-// in returns the membership test of col against vals from [Dialect.InExpr].
+// in returns the membership test of col against vals from [Exprs.InExpr].
 func (b *builder) in(col string, vals []any) string {
 	expr, args := b.d.InExpr(col, len(b.args)+1, vals)
 	b.args = append(b.args, args...)
@@ -60,10 +60,21 @@ const (
 	alwaysFmt = "%s = %s"
 )
 
+// CompileFilter compiles f into a parameterized SQL condition, for a backend
+// that does not use [Store]. It appends the operands to args and returns the
+// extended list, so placeholders continue after the arguments of the caller.
+// A dotted field reads a path inside a [xdb.JSON] column.
+// Errors match [xdb.ErrInvalidFilter].
+func CompileFilter(d Exprs, f xdb.Filter, resolve FieldResolver, args []any) (string, []any, error) {
+	b := &builder{d: d, args: args}
+	cond, err := compileFilter(b, f, resolve)
+	return cond, b.args, err
+}
+
 // compileFilter compiles f into a parameterized SQL condition. It binds the
 // operands on b, encoded by the dialect for the kind of their column.
 // Errors match [xdb.ErrInvalidFilter].
-func compileFilter(b *builder, f xdb.Filter, resolve fieldResolver) (string, error) {
+func compileFilter(b *builder, f xdb.Filter, resolve FieldResolver) (string, error) {
 	if err := f.Err(); err != nil {
 		return "", fmt.Errorf("%w: %w", xdb.ErrInvalidFilter, err)
 	}
@@ -103,7 +114,7 @@ func compileFilter(b *builder, f xdb.Filter, resolve fieldResolver) (string, err
 	return "1=0", nil
 }
 
-func compileTerms(b *builder, terms []xdb.Filter, sep string, resolve fieldResolver) (string, error) {
+func compileTerms(b *builder, terms []xdb.Filter, sep string, resolve FieldResolver) (string, error) {
 	parts := make([]string, 0, len(terms))
 	for _, t := range terms {
 		sql, err := compileFilter(b, t, resolve)
@@ -124,11 +135,21 @@ var compareOps = map[xdb.FilterOp]string{
 	xdb.OpLte: "<=",
 }
 
-func compileLeaf(b *builder, f xdb.Filter, resolve fieldResolver) (string, error) {
+func compileLeaf(b *builder, f xdb.Filter, resolve FieldResolver) (string, error) {
 	field := f.Field()
 	expr, kind, ok := resolve(field)
 	if !ok {
-		return "", invalidFilter("unknown field %q", field)
+		col, path, isPath := resolveJSONPath(field, resolve)
+		if !isPath {
+			return "", invalidFilter("unknown field %q", field)
+		}
+		leaf := jsonLeaf{
+			b:    b,
+			f:    f,
+			col:  col,
+			path: path,
+		}
+		return leaf.compile()
 	}
 
 	switch f.Op() {
@@ -264,7 +285,7 @@ func invalidFilter(format string, args ...any) error {
 // NULL sorts below every value, as in SQLite and [SortedPage]. The list says so,
 // because [Keyset] depends on it and the default differs between databases.
 // Errors match [xdb.ErrInvalidArgument].
-func compileOrder(order []string, resolve fieldResolver) (string, error) {
+func compileOrder(order []string, resolve FieldResolver) (string, error) {
 	idExpr, _, _ := resolve("id")
 
 	var parts []string

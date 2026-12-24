@@ -203,7 +203,7 @@ func (s *Driver) planSQL(
 			def = cur[name]
 		}
 
-		ddl, err := s.d.DDL(c, &def)
+		ddl, err := s.changeDDL(c, def)
 		if err != nil {
 			return nil, nil, err
 		}

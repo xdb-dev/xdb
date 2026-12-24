@@ -56,6 +56,7 @@ type SchemaDef struct {
 	revision    int64
 	fields      map[string]FieldDef // unexported; never mutated after construction
 	edges       map[string]EdgeDef  // unexported; never mutated after construction
+	rollups     map[string]RollupDef
 }
 
 func (d SchemaDef) URI() URI { return d.uri }
@@ -157,6 +158,8 @@ func Schema(name string, opts ...SchemaOption) SchemaDef {
 		mode:   ModeStrict,
 		fields: make(map[string]FieldDef),
 		edges:  make(map[string]EdgeDef),
+
+		rollups: make(map[string]RollupDef),
 	}
 	for _, opt := range opts {
 		if opt != nil {
@@ -307,6 +310,9 @@ func (d SchemaDef) Validate() error {
 	for edge, e := range d.Edges() {
 		validateEdge(d, edge, e, report)
 	}
+	for rollup, r := range d.Rollups() {
+		validateRollup(d, rollup, r, report)
+	}
 
 	return errors.Join(errs...)
 }
@@ -448,6 +454,8 @@ type schemaJSON struct {
 	Revision    int64                `json:"revision,omitempty"`
 	Fields      map[string]fieldJSON `json:"fields,omitempty"`
 	Edges       map[string]edgeJSON  `json:"edges,omitempty"`
+
+	Rollups map[string]rollupJSON `json:"rollups,omitempty"`
 }
 
 type fieldJSON struct {
@@ -510,6 +518,13 @@ func (d SchemaDef) MarshalJSON() ([]byte, error) {
 			Description: e.description,
 			Required:    e.required,
 		}
+	}
+
+	if len(d.rollups) > 0 {
+		out.Rollups = make(map[string]rollupJSON, len(d.rollups))
+	}
+	for name, r := range d.rollups {
+		out.Rollups[name] = r.toJSON()
 	}
 
 	return json.Marshal(out)
@@ -592,6 +607,10 @@ func decodeSchemaJSON(data []byte) (SchemaDef, error) {
 			e.cardinality = Many
 		}
 		def.edges[name] = e
+	}
+
+	for name, rj := range in.Rollups {
+		def.rollups[name] = rj.rollupDef()
 	}
 
 	return def, nil

@@ -55,7 +55,7 @@ When you only want to create or additively update one schema without listing eve
 
 ## Semantic Change Classification
 
-`xdb.DiffSchemas(current, desired)` computes deterministic `xdb.Change` steps sorted by schema name, then schema-level alterations, then fields in name order, then edges in name order. Every step marks `Destructive() bool` according to whether existing records can lose data or fail a new constraint:
+`xdb.DiffSchemas(current, desired)` computes deterministic `xdb.Change` steps sorted by schema name, then schema-level alterations, then fields in name order, then edges in name order, then rollups in name order. Every step marks `Destructive() bool` according to whether existing records can lose data or fail a new constraint:
 
 | `ChangeKind` | Safe When | Destructive When |
 | ------------ | --------- | ---------------- |
@@ -71,6 +71,10 @@ When you only want to create or additively update one schema without listing eve
 | `ChangeAddEdge` (`"add_edge"`) | `Many` edge, or optional `Single` edge | `Required` `Single` edge |
 | `ChangeDropEdge` (`"drop_edge"`) | Never | Always (drops links or FK column) |
 | `ChangeAlterEdge` (`"alter_edge"`) | Relaxing `Required`, changing `Description` | Changing `Target`, `Cardinality`, or adding `Required` |
+| `ChangeAddRollup` (`"add_rollup"`) | Always (creates the table and fills it from the records) | Never |
+| `ChangeDropRollup` (`"drop_rollup"`) | Always (the table holds only derived data) | Never |
+
+A changed [rollup](analytics.md), or a rollup that reads a changed field, plans as `drop_rollup` and `add_rollup`.
 
 ## Renaming Fields Without Data Loss
 

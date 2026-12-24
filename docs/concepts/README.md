@@ -28,6 +28,8 @@ XDB gives Go programs and the `xdb` CLI one schema and one URI grammar over plai
 
 - [Filters](filters.md): JSON query filters, typed Go predicate constructors, and SQL pushdown
 
+- [Analytics](analytics.md): Counts, grouped aggregates, time buckets, and rollup tables
+
 - [Migrations](migrations.md): Declarative schema diffs, migration plans, safety gates, and SQL output
 
 - [Watch](watch.md): Direct cross-process change streams and stateless resume cursors

@@ -958,7 +958,7 @@ func TestDescribe(t *testing.T) {
 		{
 			name: "filter commands",
 			args: []string{"describe"},
-			want: []string{"--filter in ls, scan, links, and watch"},
+			want: []string{"--filter in ls, scan, count, agg, links, and watch"},
 		},
 		{
 			name: "one command",

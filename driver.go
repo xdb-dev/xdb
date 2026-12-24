@@ -80,6 +80,16 @@ type BatchGetDriver interface {
 	GetRecords(ctx context.Context, uris []URI, opts GetOptions) (map[URI]Record, error)
 }
 
+// AggregateDriver is an optional capability for backends that count and
+// aggregate records natively (e.g. SQL GROUP BY). opts holds a resolved filter,
+// and [Store] has checked every group, metric, and order alias against the
+// schema. When absent, [Store.Count] reads [Page.Total] of [Driver.ListRecords],
+// and [Store.Aggregate] runs [AggOptions.Evaluate] over every matching record.
+type AggregateDriver interface {
+	CountRecords(ctx context.Context, uri URI, opts ListOptions) (int64, error)
+	AggregateRecords(ctx context.Context, uri URI, opts AggOptions) ([]Row, error)
+}
+
 // BatchWriteDriver is an optional capability for backends that upsert or
 // delete multiple records in a single namespace in one batched transaction.
 // DeleteRecords ignores missing records. When absent, [Store.PutMany] and

@@ -126,12 +126,12 @@ func (l *layout) buildSelectList(alias string) []string {
 	return cols
 }
 
-// fieldResolver maps a filter or order field to a SQL column expression and
+// FieldResolver maps a filter or order field to a SQL column expression and
 // the kind of its values.
-type fieldResolver func(field string) (expr string, kind xdb.Kind, ok bool)
+type FieldResolver func(field string) (expr string, kind xdb.Kind, ok bool)
 
-// resolver returns the [fieldResolver] of l for columns prefixed with alias.
-func (l *layout) resolver(alias string) fieldResolver {
+// resolver returns the [FieldResolver] of l for columns prefixed with alias.
+func (l *layout) resolver(alias string) FieldResolver {
 	p := prefix(alias)
 
 	return func(field string) (string, xdb.Kind, bool) {

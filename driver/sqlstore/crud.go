@@ -109,12 +109,14 @@ func (s *Store) PutRecord(ctx context.Context, rec xdb.Record, opts xdb.WriteOpt
 			return err
 		}
 
-		if l.kv {
-			out, err = s.kvPut(ctx, q, l, rec, opts)
-		} else {
-			out, err = s.rowPut(ctx, q, l, rec, opts)
-		}
-		return err
+		return s.withRollups(ctx, q, l, []string{uri.ID()}, func() error {
+			if l.kv {
+				out, err = s.kvPut(ctx, q, l, rec, opts)
+			} else {
+				out, err = s.rowPut(ctx, q, l, rec, opts)
+			}
+			return err
+		})
 	})
 	return out, err
 }
@@ -135,12 +137,14 @@ func (s *Store) PatchRecord(ctx context.Context, rec xdb.Record, opts xdb.WriteO
 			return err
 		}
 
-		if l.kv {
-			out, err = s.kvPatch(ctx, q, l, rec, opts)
-		} else {
-			out, err = s.rowPatch(ctx, q, l, rec, opts)
-		}
-		return err
+		return s.withRollups(ctx, q, l, []string{uri.ID()}, func() error {
+			if l.kv {
+				out, err = s.kvPatch(ctx, q, l, rec, opts)
+			} else {
+				out, err = s.rowPatch(ctx, q, l, rec, opts)
+			}
+			return err
+		})
 	})
 	return out, err
 }
@@ -162,11 +166,12 @@ func (s *Store) DeleteRecord(ctx context.Context, uri xdb.URI, opts xdb.WriteOpt
 			return err
 		}
 
-		if l.kv {
-			err = s.kvDelete(ctx, q, l, uri, opts)
-		} else {
-			err = s.rowDelete(ctx, q, l, uri, opts)
-		}
+		err = s.withRollups(ctx, q, l, []string{uri.ID()}, func() error {
+			if l.kv {
+				return s.kvDelete(ctx, q, l, uri, opts)
+			}
+			return s.rowDelete(ctx, q, l, uri, opts)
+		})
 		if err != nil {
 			return err
 		}
@@ -586,7 +591,7 @@ func pageClause(b *builder, l *layout, opts xdb.ListOptions) (string, error) {
 
 // whereClause returns " WHERE <cond>" for base and filter, joined by AND, or
 // "" when both are empty.
-func whereClause(b *builder, filter *xdb.Filter, resolve fieldResolver, base string) (string, error) {
+func whereClause(b *builder, filter *xdb.Filter, resolve FieldResolver, base string) (string, error) {
 	conds := base
 	if filter != nil {
 		cond, err := compileFilter(b, *filter, resolve)

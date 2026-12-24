@@ -73,6 +73,8 @@ func RunWithOptions(t *testing.T, newDriver Factory, opts SuiteOptions) {
 		{"Edges", h.testEdges},
 		{"Filters", h.testFilters},
 		{"Cursors", h.testCursors},
+		{"Analytics", h.testAnalytics},
+		{"Rollups", h.testRollups},
 		{"Tx", h.testTx},
 		{"Migrations", h.testMigrations},
 		{"Watch", h.testWatch},

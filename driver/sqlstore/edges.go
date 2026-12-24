@@ -52,7 +52,9 @@ func (s *Store) Link(ctx context.Context, src xdb.URI, edge string, dst xdb.URI,
 			if len(props) > 0 {
 				return invalidArgument(src.String(), "single edge %q takes no props", edge)
 			}
-			return s.setSingle(ctx, q, src, edge, dst, key)
+			return s.withRollups(ctx, q, newLayout(def), []string{src.ID()}, func() error {
+				return s.setSingle(ctx, q, src, edge, dst, key)
+			})
 		}
 
 		doc, err := encodeAttrsJSON(props)
@@ -134,7 +136,11 @@ func (s *Store) Unlink(ctx context.Context, src xdb.URI, edge string, dst xdb.UR
 			return err
 		}
 
-		version, err := s.removeEdge(ctx, q, src, edge, e, key)
+		var version int64
+		err = s.withRollups(ctx, q, newLayout(def), []string{src.ID()}, func() error {
+			version, err = s.removeEdge(ctx, q, src, edge, e, key)
+			return err
+		})
 		if err != nil {
 			return err
 		}

@@ -309,6 +309,64 @@ func (d *dialect) WalkSQL(edgeTable string, maxDepth int) string {
 		"ORDER BY depth, node COLLATE \"C\""
 }
 
+// JSONExtractExpr reads path with the #>> operator as text in byte order, and
+// casts a number to NUMERIC. A value of another kind is NULL, because the cast
+// would fail.
+func (d *dialect) JSONExtractExpr(col string, path []string, kind xdb.Kind) string {
+	text := "(" + jsonStep(col, path, "#>>", "->>") + ")"
+
+	switch kind {
+	case xdb.Int, xdb.Float:
+		return "(CASE WHEN " + d.JSONKindExpr(col, path, kind) + " THEN " + text + "::numeric END)"
+	case xdb.Bool:
+		return "(CASE WHEN " + d.JSONKindExpr(col, path, kind) + " THEN " + text + "::boolean END)"
+	case xdb.JSON:
+		return "NULLIF(" + jsonStep(col, path, "#>", "->") + ", 'null'::jsonb)"
+	default:
+		return "(" + text + " COLLATE \"C\")"
+	}
+}
+
+// JSONKindExpr tests the jsonb_typeof of the value at path.
+func (d *dialect) JSONKindExpr(col string, path []string, kind xdb.Kind) string {
+	name := "string"
+	switch kind {
+	case xdb.Bool:
+		name = "boolean"
+	case xdb.Int, xdb.Float:
+		name = "number"
+	}
+	return "jsonb_typeof(" + jsonStep(col, path, "#>", "->") + ") = '" + name + "'"
+}
+
+// jsonStep reads path of col with pathOp, such as col#>>'{utm,source}'. That
+// operator reads a segment of digits as an array index and an unquoted null as
+// NULL, so a path with such a segment steps by key, with stepOp for the last.
+func jsonStep(col string, path []string, pathOp, stepOp string) string {
+	isPlain := true
+	for _, seg := range path {
+		isIndex := strings.Trim(seg, "0123456789-") == ""
+		if isIndex || strings.EqualFold(seg, "null") {
+			isPlain = false
+		}
+	}
+	if isPlain {
+		return col + pathOp + "'{" + strings.Join(path, ",") + "}'"
+	}
+
+	last := len(path) - 1
+	expr := col
+	for _, seg := range path[:last] {
+		expr += "->" + quoteLiteral(seg)
+	}
+	return expr + stepOp + quoteLiteral(path[last])
+}
+
+// TimeBucketExpr truncates col in UTC. A Postgres week starts on Monday.
+func (d *dialect) TimeBucketExpr(col string, bucket xdb.TimeBucket) string {
+	return "date_trunc('" + string(bucket) + "', " + col + ", 'UTC')"
+}
+
 // --- Identifiers and literals ---
 
 // maxIdentLen is the longest identifier that Postgres keeps (NAMEDATALEN-1).

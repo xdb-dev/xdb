@@ -52,7 +52,7 @@ type Driver interface {
 
 ## Optional Capability Interfaces
 
-Backends implement up to six optional interfaces detected by `Store`:
+Backends implement up to seven optional interfaces detected by `Store`:
 
 | Interface | Methods | Behavior When Absent |
 | --------- | ------- | -------------------- |
@@ -62,12 +62,17 @@ Backends implement up to six optional interfaces detected by `Store`:
 | `xdb.WatchDriver` | `Watch(ctx, scope, opts) iter.Seq2[Event, error]` | `Store.Watch` yields `xdb.ErrUnsupported` |
 | `xdb.BatchGetDriver` | `GetRecords(ctx, uris, opts) (map[URI]Record, error)` | `Store.GetMany` loops over `Driver.GetRecord` |
 | `xdb.BatchWriteDriver` | `PutRecords(ctx, recs)`, `DeleteRecords(ctx, uris)` | `Store.PutMany` / `DeleteMany` loop over `PutRecord` / `DeleteRecord` |
+| `xdb.AggregateDriver` | `CountRecords(ctx, uri, opts)`, `AggregateRecords(ctx, uri, opts)` | `Store.Count` reads the total of `ListRecords`; `Store.Aggregate` groups every matching record in memory |
 
-Both `driver/sqlite` and `driver/postgres` implement `Driver` and all six optional capabilities, and validate an in-memory schema/layout cache against `_xdb_schemas` so cross-process DDL is observed immediately.
+Both `driver/sqlite` and `driver/postgres` implement `Driver` and all seven optional capabilities, and validate an in-memory schema/layout cache against `_xdb_schemas` so cross-process DDL is observed immediately.
 
 ## Shared SQL Engine (`driver/sqlstore`)
 
-`github.com/xdb-dev/xdb/driver/sqlstore` implements `Driver`, `TxDriver`, `WalkDriver`, `MigrationDriver`, and `WatchDriver` over `database/sql` and a compact `sqlstore.Dialect` interface. Adding another relational backend such as DuckDB, libSQL, or MySQL only requires implementing `Dialect` (namespace DB lifecycle, placeholders, value encoding, string and `IN` expressions, DDL generation, recursive walk SQL, and watch) and calling `sqlstore.New(dialect)`.
+`github.com/xdb-dev/xdb/driver/sqlstore` implements `Driver`, `TxDriver`, `WalkDriver`, `MigrationDriver`, and `WatchDriver` over `database/sql` and a compact `sqlstore.Dialect` interface. Adding another relational backend such as DuckDB, libSQL, or MySQL only requires implementing `Dialect` (namespace DB lifecycle, placeholders, value encoding, string, `IN`, JSON path, and time bucket expressions, DDL generation, recursive walk SQL, and watch) and calling `sqlstore.New(dialect)`.
+
+### Analytics
+
+`sqlstore.Analytics` compiles [counts, aggregates, and rollups](analytics.md) from the expression part of a dialect (`sqlstore.Exprs`) over a two-method `sqlstore.Querier`. `sqlstore.Store` runs it over `database/sql`, and the Postgres driver runs it over `pgx`. It also writes the DDL of rollup tables, so `Dialect.DDL` never receives a rollup change.
 
 ### Keyset Cursors
 
@@ -126,7 +131,7 @@ Key execution details of the Postgres driver:
 
 ## Conformance and Benchmark Suite (`driver/drivertest`)
 
-Every backend verifies compliance against `github.com/xdb-dev/xdb/driver/drivertest`, which exercises schemas, records, KV schemas, edges, filters, transactions, migrations, watch cursors, `Collection[T]`, and 16-way optimistic concurrency races through the public `xdb.Store` API:
+Every backend verifies compliance against `github.com/xdb-dev/xdb/driver/drivertest`, which exercises schemas, records, KV schemas, edges, filters, aggregates, rollups, transactions, migrations, watch cursors, `Collection[T]`, and 16-way optimistic concurrency races through the public `xdb.Store` API:
 
 ```go
 func TestConformance(t *testing.T) {

@@ -59,7 +59,9 @@ func (s *Driver) Link(ctx context.Context, src xdb.URI, edge string, dst xdb.URI
 			if len(props) > 0 {
 				return invalidArgument(src.String(), "single edge %q takes no props", edge)
 			}
-			return s.setSingle(ctx, tx, src, edge, dst, key)
+			return s.withRollups(ctx, tx, newLayout(def), []string{src.ID()}, func() error {
+				return s.setSingle(ctx, tx, src, edge, dst, key)
+			})
 		}
 
 		doc, err := encodeAttrsJSON(props)
@@ -163,14 +165,16 @@ func (s *Driver) Unlink(ctx context.Context, src xdb.URI, edge string, dst xdb.U
 		}
 		event := eventFrom(b, xdb.EventUnlink, src, version, data, now, "FROM w")
 
-		written, err := s.sendChained(ctx, tx, withEvent(mutation, event, "SELECT count(*) FROM w"), b.args)
-		if err != nil {
-			return err
-		}
-		if !written {
-			return notFound(src.String(), "no %s edge to %s", edge, key)
-		}
-		return nil
+		return s.withRollups(ctx, tx, newLayout(def), []string{src.ID()}, func() error {
+			written, err := s.sendChained(ctx, tx, withEvent(mutation, event, "SELECT count(*) FROM w"), b.args)
+			if err != nil {
+				return err
+			}
+			if !written {
+				return notFound(src.String(), "no %s edge to %s", edge, key)
+			}
+			return nil
+		})
 	})
 }
 

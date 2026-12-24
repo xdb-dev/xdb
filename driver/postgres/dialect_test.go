@@ -305,3 +305,33 @@ func TestObjectName(t *testing.T) {
 	assert.Equal(t, got, objectName(long), "objectName is deterministic")
 	assert.NotEqual(t, got, objectName(long+"c"), "objectName keeps long names distinct")
 }
+
+func TestJSONExtractExpr(t *testing.T) {
+	d := &dialect{}
+
+	cases := []struct {
+		name string
+		path []string
+		kind xdb.Kind
+		want string
+	}{
+		{"text", []string{"a", "b"}, xdb.String, `((props#>>'{a,b}') COLLATE "C")`},
+		{"number", []string{"a"}, xdb.Int, "(CASE WHEN jsonb_typeof(props#>'{a}') = 'number' THEN (props#>>'{a}')::numeric END)"},
+		{"bool", []string{"a"}, xdb.Bool, "(CASE WHEN jsonb_typeof(props#>'{a}') = 'boolean' THEN (props#>>'{a}')::boolean END)"},
+		{"document", []string{"a"}, xdb.JSON, "NULLIF(props#>'{a}', 'null'::jsonb)"},
+		{"whole column", nil, xdb.JSON, "NULLIF(props#>'{}', 'null'::jsonb)"},
+		{"digits are a key", []string{"a", "0"}, xdb.String, `((props->'a'->>'0') COLLATE "C")`},
+		{"null is a key", []string{"NULL"}, xdb.JSON, "NULLIF(props->'NULL', 'null'::jsonb)"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, d.JSONExtractExpr("props", tc.path, tc.kind))
+		})
+	}
+}
+
+func TestTimeBucketExpr(t *testing.T) {
+	d := &dialect{}
+
+	assert.Equal(t, "date_trunc('week', at, 'UTC')", d.TimeBucketExpr("at", xdb.BucketWeek))
+}

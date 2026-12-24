@@ -85,13 +85,18 @@ func (l *layout) selectList(alias string) []string {
 func (l *layout) rowDest() []any {
 	dest := []any{new(string)}
 	for _, c := range l.columns {
-		if c.kind == xdb.JSON {
-			dest = append(dest, new([]byte))
-			continue
-		}
-		dest = append(dest, new(any))
+		dest = append(dest, columnDest(c.kind))
 	}
 	return append(dest, new(int64), new(time.Time))
+}
+
+// columnDest returns the scan destination of a column of kind k. Read it with
+// [scanned].
+func columnDest(k xdb.Kind) any {
+	if k == xdb.JSON {
+		return new([]byte)
+	}
+	return new(any)
 }
 
 // fieldResolver maps a filter or order field to a SQL column expression and

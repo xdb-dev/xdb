@@ -127,7 +127,7 @@ func (s *Store) planSQL(
 			def = cur[name]
 		}
 
-		ddl, err := s.dialect.DDL(c, &def)
+		ddl, err := s.changeDDL(c, def)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -154,4 +154,23 @@ func (s *Store) planSQL(
 	}
 
 	return changes, stmts, nil
+}
+
+// changeDDL returns the statements of one change: the [Dialect.DDL] of the
+// schema tables, then the DDL of its rollup tables.
+func (s *Store) changeDDL(c xdb.Change, def xdb.SchemaDef) ([]string, error) {
+	var stmts []string
+	if !IsRollupChange(c.Kind()) {
+		ddl, err := s.dialect.DDL(c, &def)
+		if err != nil {
+			return nil, err
+		}
+		stmts = ddl
+	}
+
+	rollups, err := s.analytics().RollupDDL(c, newLayout(def).analyticsTable())
+	if err != nil {
+		return nil, err
+	}
+	return append(stmts, rollups...), nil
 }

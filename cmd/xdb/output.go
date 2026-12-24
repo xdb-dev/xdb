@@ -455,7 +455,23 @@ func schemaTable(def xdb.SchemaDef) *table {
 		kind := "edge " + string(e.Cardinality())
 		t.add(name, kind, e.Target(), strconv.FormatBool(e.Required()), "", e.Description())
 	}
+	for name, r := range def.Rollups() {
+		t.add(name, "rollup "+string(r.Mode()), rollupSummary(r), "", "", "")
+	}
 	return t
+}
+
+// rollupSummary lists the group and metric aliases of r.
+func rollupSummary(r xdb.RollupDef) string {
+	groups := make([]string, 0, 4)
+	metrics := make([]string, 0, 4)
+	for g := range r.Groups() {
+		groups = append(groups, g.Alias())
+	}
+	for m := range r.Metrics() {
+		metrics = append(metrics, m.Alias())
+	}
+	return strings.Join(groups, ",") + " -> " + strings.Join(metrics, ",")
 }
 
 func planTable(plan xdb.Plan) *table {

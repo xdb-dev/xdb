@@ -253,6 +253,11 @@ func (c *TypedCollection[T]) List(ctx context.Context, opts ...ListOption) (Page
 	return NewPageWithCursor(items, page.Total(), page.NextOffset(), page.NextCursor()), nil
 }
 
+// Count returns the number of records that match opts. See [Store.Count].
+func (c *TypedCollection[T]) Count(ctx context.Context, opts ...ListOption) (int64, error) {
+	return c.session.Count(ctx, c.schemaURI, opts...)
+}
+
 // Delete removes the record at id.
 func (c *TypedCollection[T]) Delete(ctx context.Context, id string, opts ...WriteOption) error {
 	uri, err := c.recordURI(id)

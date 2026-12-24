@@ -115,12 +115,14 @@ func (s *Driver) PutRecord(ctx context.Context, rec xdb.Record, opts xdb.WriteOp
 		}
 		l := newLayout(def)
 
-		if l.kv {
-			out, err = s.kvPut(ctx, tx, l, rec, opts)
-		} else {
-			out, err = s.rowPut(ctx, tx, l, rec, opts)
-		}
-		return err
+		return s.withRollups(ctx, tx, l, []string{uri.ID()}, func() error {
+			if l.kv {
+				out, err = s.kvPut(ctx, tx, l, rec, opts)
+			} else {
+				out, err = s.rowPut(ctx, tx, l, rec, opts)
+			}
+			return err
+		})
 	})
 	return out, err
 }
@@ -148,12 +150,14 @@ func (s *Driver) PatchRecord(ctx context.Context, rec xdb.Record, opts xdb.Write
 		}
 		l := newLayout(def)
 
-		if l.kv {
-			out, err = s.kvPatch(ctx, tx, l, rec, opts)
-		} else {
-			out, err = s.rowPatch(ctx, tx, l, rec, opts)
-		}
-		return err
+		return s.withRollups(ctx, tx, l, []string{uri.ID()}, func() error {
+			if l.kv {
+				out, err = s.kvPatch(ctx, tx, l, rec, opts)
+			} else {
+				out, err = s.rowPatch(ctx, tx, l, rec, opts)
+			}
+			return err
+		})
 	})
 	return out, err
 }
@@ -193,7 +197,9 @@ func (s *Driver) DeleteRecord(ctx context.Context, uri xdb.URI, opts xdb.WriteOp
 				return err
 			}
 		}
-		return s.deleteRow(ctx, tx, l, defs, uri, opts)
+		return s.withRollups(ctx, tx, l, []string{uri.ID()}, func() error {
+			return s.deleteRow(ctx, tx, l, defs, uri, opts)
+		})
 	})
 }
 
@@ -853,10 +859,7 @@ func (s *Driver) rowField(ctx context.Context, q querier, l *layout, uri xdb.URI
 		return xdb.Value{}, invalidArgument(uri.String(), "schema %q has no field %q", l.schema, attr)
 	}
 
-	var dest any = new(any)
-	if c.kind == xdb.JSON {
-		dest = new([]byte)
-	}
+	dest := columnDest(c.kind)
 
 	query := "SELECT " + c.name + " FROM " + l.table + " WHERE id = $1"
 	err := q.QueryRow(ctx, query, uri.ID()).Scan(dest)

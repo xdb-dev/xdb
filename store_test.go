@@ -2187,6 +2187,10 @@ func TestStoreWatch(t *testing.T) {
 	}
 }
 
+func docsSchema() SchemaDef {
+	return Schema("docs", Field("meta", JSON))
+}
+
 func TestStoreWatchFilter(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -2230,6 +2234,24 @@ func TestStoreWatchFilter(t *testing.T) {
 			want:  `{"anything":{"eq":2}}`,
 		},
 		{
+			name:  "JSON path",
+			scope: "docs",
+			opts:  []WatchOption{Eq("meta.src", "x")},
+			want:  `{"meta.src":{"eq":"x"}}`,
+		},
+		{
+			name:    "path into a string field",
+			scope:   "posts",
+			opts:    []WatchOption{Eq("title.src", "x")},
+			wantErr: ErrInvalidFilter,
+		},
+		{
+			name:    "malformed JSON path",
+			scope:   "",
+			opts:    []WatchOption{Eq("meta..src", "x")},
+			wantErr: ErrInvalidFilter,
+		},
+		{
 			name:    "malformed JSON",
 			scope:   "posts",
 			opts:    []WatchOption{FilterJSON(`{`)},
@@ -2270,6 +2292,7 @@ func TestStoreWatchFilter(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			d := &watchFake{fakeDriver: testDriver()}
+			d.schemas[docsSchema().URI()] = docsSchema()
 			s := newTestStore(t, d)
 
 			var gotErr error

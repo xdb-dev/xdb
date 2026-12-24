@@ -21,6 +21,8 @@ type Session interface {
 	GetField(ctx context.Context, uri string) (Value, error)
 	List(ctx context.Context, uri string, opts ...ListOption) (Page[Record], error)
 	Scan(ctx context.Context, uri string, opts ...ListOption) iter.Seq2[Record, error]
+	Count(ctx context.Context, uri string, opts ...ListOption) (int64, error)
+	Aggregate(ctx context.Context, uri string, opts ...AggOption) ([]Row, error)
 	Put(ctx context.Context, rec Record, opts ...WriteOption) (Record, error)
 	PutMany(ctx context.Context, recs []Record) ([]Record, error)
 	Patch(ctx context.Context, rec Record, opts ...WriteOption) (Record, error)
@@ -304,6 +306,9 @@ func normalizeSchemas(ns string, schemas []SchemaDef) ([]SchemaDef, error) {
 
 		out = append(out, inNamespace(def, ns))
 	}
+	if err := checkRollupTables(out); err != nil {
+		return nil, err
+	}
 	return out, nil
 }
 
@@ -570,7 +575,7 @@ func checkFilterFields(def SchemaDef, f Filter) error {
 		e, isEdge := def.Edge(f.field)
 		isSingle := isEdge && e.Cardinality() == Single
 		isSystem := f.field == "id" || f.field == "_version" || f.field == "_updated"
-		if !isField && !isSingle && !isSystem {
+		if !isField && !isSingle && !isSystem && !isJSONPath(def, f.field) {
 			return invalidFilter("unknown field %q", f.field)
 		}
 		return nil
@@ -585,6 +590,17 @@ func checkFilterFields(def SchemaDef, f Filter) error {
 		}
 	}
 	return nil
+}
+
+// isJSONPath reports whether field is a path into a [JSON] field of def.
+func isJSONPath(def SchemaDef, field string) bool {
+	attr, _, ok := SplitJSONPath(field)
+	if !ok {
+		return false
+	}
+
+	fd, ok := def.Field(attr)
+	return ok && fd.Kind() == JSON
 }
 
 func parseWatchScope(scope string) (URI, error) {
@@ -1399,6 +1415,9 @@ func resolveFilter(filter *Filter, raws []json.RawMessage) (*Filter, error) {
 	for _, f := range filters {
 		if err := f.Err(); err != nil {
 			return nil, filterError(err)
+		}
+		if err := checkFilterPaths(f); err != nil {
+			return nil, err
 		}
 	}
 

@@ -74,6 +74,8 @@ func commands() []command {
 		cmdGet,
 		cmdList,
 		cmdScan,
+		cmdCount,
+		cmdAgg,
 		cmdPut,
 		cmdPatch,
 		cmdRemove,

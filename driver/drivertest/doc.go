@@ -52,6 +52,11 @@
 //     not match it (SQL three-valued logic, the same as [xdb.Filter.Match]).
 //     contains, starts_with, and ends_with are case-sensitive and treat % and
 //     _ as plain characters.
+//   - A dotted filter field reads a path inside a JSON attribute. A value of
+//     another JSON type than the operand is not equal to it, and 1 equals 1.0.
+//   - [xdb.Store.Aggregate] returns the rows of [xdb.AggOptions.Evaluate], in
+//     the same order, and an on_write rollup agrees with the records after
+//     every write.
 //   - [xdb.Page.NextOffset] is 0 on the last page.
 //   - [xdb.Page.NextCursor] is empty on the last page. Pages joined by
 //     [xdb.After] equal the unpaginated list for every [xdb.OrderBy], with

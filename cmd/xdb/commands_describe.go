@@ -16,10 +16,11 @@ var describeTopics = []struct {
 }{
 	{"commands", "the command tree with arguments and summaries"},
 	{"<command>", "the flags of one command, e.g. xdb describe links"},
-	{"schema", "declarative JSON schema format (fields, edges, mode, defaults)"},
+	{"schema", "declarative JSON schema format (fields, edges, rollups, mode, defaults)"},
 	{"batch", "NDJSON op formats for xdb batch"},
 	{"types", "value types, their JSON wire form, and their SQL columns"},
-	{"filters", "JSON query operators for --filter in ls, scan, links, and watch"},
+	{"filters", "JSON query operators for --filter in ls, scan, count, agg, links, and watch"},
+	{"aggregates", "--group and --metric items of xdb agg"},
 	{"errors", "error codes and exit codes"},
 	{"--uri <schema>", "the live schema from the store"},
 }
@@ -57,9 +58,31 @@ var filterOps = []struct {
 	{"starts_with", `{"title":{"starts_with":"How"}}`, "string starts with the prefix"},
 	{"ends_with", `{"file":{"ends_with":".md"}}`, "string ends with the suffix"},
 	{"is_null", `{"deleted":{"is_null":true}}`, "attribute is absent or null (false: present)"},
+	{"field.path", `{"props.utm_source":"hn"} or {"props.cart.total":{"gt":10}}`, "any operator on a value inside a json field"},
 	{"$and", `{"$and":[{"a":1},{"b":2}]}`, "all terms match; sibling keys are ANDed too"},
 	{"$or", `{"$or":[{"author":"u-1"},{"title":{"contains":"SQL"}}]}`, "any term matches"},
 	{"$not", `{"$not":{"status":"draft"}}`, "the term does not match"},
+}
+
+var aggItems = []struct {
+	flag    string
+	item    string
+	example string
+	summary string
+}{
+	{"--group", "field", "path", "one row per value of the field, or of a path in a json field"},
+	{"--group", "alias:field", "source:props.utm_source", "the same, named alias in each row"},
+	{"--group", "minute:field", "minute:at", "one row per UTC minute of a time field"},
+	{"--group", "hour:field", "hour:at", "one row per UTC hour"},
+	{"--group", "day:field", "day:at", "one row per UTC day"},
+	{"--group", "week:field", "week:at", "one row per UTC week from Monday"},
+	{"--group", "month:field", "month:at", "one row per UTC month"},
+	{"--metric", "count", "views:count", "the number of records (default)"},
+	{"--metric", "count_distinct(field)", "uniques:count_distinct(session_id)", "the number of distinct non-null values"},
+	{"--metric", "sum(field)", "ms:sum(duration_ms)", "the sum of an int or float field"},
+	{"--metric", "avg(field)", "avg_ms:avg(duration_ms)", "the average of an int or float field"},
+	{"--metric", "min(field)", "first:min(at)", "the smallest string, int, float, or time"},
+	{"--metric", "max(field)", "last:max(at)", "the largest string, int, float, or time"},
 }
 
 var errorDocs = []struct {
@@ -86,7 +109,7 @@ func newDescribeCommand() command {
 	return command{
 		name:    "describe",
 		args:    "[topic]",
-		summary: "Describe commands, value types, filter operators, error codes, or a live schema",
+		summary: "Describe commands, value types, filter operators, aggregates, error codes, or a live schema",
 		maxArgs: 2,
 		setup: func(fs *flag.FlagSet) runFunc {
 			uri := fs.String("uri", "", "describe the live schema at this URI")
@@ -110,6 +133,8 @@ func newDescribeCommand() command {
 					return a.describeTypes()
 				case "filters":
 					return a.describeFilters()
+				case "aggregates":
+					return a.describeAggregates()
 				case "errors":
 					return a.describeErrors()
 				}
@@ -207,6 +232,21 @@ func (a *app) describeFilters() error {
 	return a.emitList(items, nil, func() *table { return render })
 }
 
+func (a *app) describeAggregates() error {
+	items := make([]any, 0, len(aggItems))
+	render := &table{header: []string{"FLAG", "ITEM", "EXAMPLE", "MEANING"}}
+	for _, it := range aggItems {
+		items = append(items, object{
+			{"flag", it.flag},
+			{"item", it.item},
+			{"example", it.example},
+			{"summary", it.summary},
+		})
+		render.add(it.flag, it.item, it.example, it.summary)
+	}
+	return a.emitList(items, nil, func() *table { return render })
+}
+
 func (a *app) describeErrors() error {
 	items := make([]any, 0, len(errorDocs))
 	render := &table{header: []string{"CODE", "EXIT", "MEANING"}}
@@ -239,6 +279,9 @@ func (a *app) describeSchemaFormat() error {
 		{"edges.<name>.target", `"users" | "*"`, "target schema name in same namespace, or * for polymorphic"},
 		{"edges.<name>.cardinality", `"many" (default) | "single"`, "single = 1:1/N:1 FK column; many = <schema>_edges table"},
 		{"edges.<name>.required", "bool", "single edges only: reject create/put when omitted"},
+		{"rollups.<name>.mode", `"on_write" (default) | "on_compact"`, "on_write updates <schema>_rollup_<name> in each write; on_compact leaves it to the backend"},
+		{"rollups.<name>.groups", `[{"field":"at","bucket":"day","as":"day"}]`, "grouping keys; bucket is minute, hour, day, week, or month; as names the column"},
+		{"rollups.<name>.metrics", `[{"op":"sum","field":"ms","as":"ms"}]`, "count, sum, min, or max; count takes no field"},
 	}
 
 	items := make([]any, 0, len(keys))
