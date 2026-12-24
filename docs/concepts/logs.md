@@ -233,7 +233,26 @@ xdb compact events
 
 `--stdin` reads one JSON object per record and appends all of them in one transaction.
 
-`xdb compact` also takes `--before`, `--to-parquet`, and `--drop-hot`. The CLI opens SQLite and Postgres stores, which cannot export Parquet files, so `--to-parquet` returns `UNSUPPORTED`. Use the Go API with `driver/duckdb` for an export.
+`xdb compact` also takes `--before`, `--to-parquet`, and `--drop-hot`. The Parquet export needs a [DuckDB store](drivers.md#duckdb-stores-in-the-cli). On SQLite and Postgres, `--to-parquet` returns `UNSUPPORTED`.
+
+```bash
+export XDB_STORE=duckdb://./analytics
+xdb schemas create events --mode log --file events.json
+xdb append events --stdin < events.ndjson
+xdb compact events --before 2026-12-23T00:00:00Z --to-parquet cold --drop-hot
+```
+
+The last command writes the records before the cutoff to `cold/main/events/`, removes them from the log, and prints the files:
+
+```json
+{
+  "uri": "xdb:///events",
+  "rollups_updated": 0,
+  "parquet_files": ["cold/main/events/dt=2026_12_22.parquet"],
+  "rows_exported": 1200,
+  "rows_dropped": 1200
+}
+```
 
 `xdb batch` appends in the same transaction as other writes. The `uri` of an `append` op is the schema URI of the log, and the result has the URI, `seq`, and `ts` of the record:
 

@@ -26,10 +26,18 @@ const (
 // --store is absent.
 const envStore = "XDB_STORE"
 
+// Markers of a DuckDB store in a store target.
+const (
+	duckDBScheme = "duckdb://"
+	duckDBExt    = ".duckdb"
+	sqliteExt    = ".db"
+)
+
 // Store kinds returned by [storeTarget].
 const (
 	kindSQLite   = "sqlite"
 	kindPostgres = "postgres"
+	kindDuckDB   = "duckdb"
 	kindRemote   = "remote"
 )
 
@@ -287,11 +295,13 @@ func (a *app) driver() (xdb.Driver, error) {
 	switch kind {
 	case kindPostgres:
 		return postgres.Open(target)
+	case kindDuckDB:
+		return openDuckDB(target)
 	case kindRemote:
 		return nil, &xdb.Error{
 			Code:    xdb.CodeUnsupported,
 			Message: "remote stores are not supported: " + target,
-			Hint:    "pass a SQLite path or a postgres:// DSN with --store",
+			Hint:    "pass a SQLite path, a duckdb:// path, or a postgres:// DSN with --store",
 			Err:     xdb.ErrUnsupported,
 		}
 	default:
@@ -309,6 +319,10 @@ func (a *app) close() {
 
 // storeTarget resolves the store from flagValue, then XDB_STORE, then the
 // default ~/.xdb/data. It returns the store kind and its path or DSN.
+//
+// A path is a DuckDB store when it has the duckdb:// scheme or the .duckdb
+// extension, or when it is a directory that [holdsDuckDB]. Any other path is
+// a SQLite store.
 func storeTarget(flagValue string) (string, string, error) {
 	target := flagValue
 	if target == "" {
@@ -328,11 +342,40 @@ func storeTarget(flagValue string) (string, string, error) {
 		return kindRemote, target, nil
 	}
 
+	target, hasScheme := strings.CutPrefix(target, duckDBScheme)
 	path, err := expandHome(target)
 	if err != nil {
 		return "", "", err
 	}
+
+	isDuckFile := strings.EqualFold(filepath.Ext(path), duckDBExt)
+	if hasScheme || isDuckFile || holdsDuckDB(path) {
+		return kindDuckDB, path, nil
+	}
 	return kindSQLite, path, nil
+}
+
+// holdsDuckDB reports whether path is a directory with at least one .duckdb
+// file and no .db file.
+func holdsDuckDB(path string) bool {
+	entries, err := os.ReadDir(path)
+	if err != nil {
+		return false
+	}
+
+	found := false
+	for _, e := range entries {
+		if !e.Type().IsRegular() {
+			continue
+		}
+		switch filepath.Ext(e.Name()) {
+		case sqliteExt:
+			return false
+		case duckDBExt:
+			found = true
+		}
+	}
+	return found
 }
 
 func expandHome(path string) (string, error) {
@@ -377,7 +420,7 @@ func commandHelp(cmd command) string {
 // registerGlobals registers the global flags on fs. A flag keeps the value
 // that an earlier flag set gave it.
 func (a *app) registerGlobals(fs *flag.FlagSet) {
-	storeUsage := "store: SQLite directory or file, or postgres:// DSN (env " + envStore + ")"
+	storeUsage := "store: SQLite directory or file, duckdb:// directory or file, .duckdb file, or postgres:// DSN (env " + envStore + ")"
 	fs.StringVar(&a.storeFlag, "store", a.storeFlag, storeUsage)
 	fs.StringVar(&a.output, "output", a.output, "output format: json, ndjson, or table")
 	fs.StringVar(&a.output, "o", a.output, "shorthand for --output")

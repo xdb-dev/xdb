@@ -2,8 +2,12 @@
 //
 // It opens the store directly, with no background daemon. The default store
 // is ~/.xdb/data: one SQLite database per namespace. Pass --store or set
-// XDB_STORE to select another SQLite directory, a single .db file, or a
-// Postgres DSN (postgres://...).
+// XDB_STORE to select another SQLite directory, a single .db file, a DuckDB
+// directory or file (duckdb://<path>, or a path with the .duckdb extension),
+// or a Postgres DSN (postgres://...).
+//
+// A directory with .duckdb files and no .db files opens as a DuckDB store
+// without the scheme. DuckDB stores need a binary built with CGO.
 //
 // Command tree:
 //

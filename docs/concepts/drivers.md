@@ -147,7 +147,26 @@ memDrv, _ := duckdb.Open(":memory:")
 
 It is the only driver that exports Parquet files in a log [compaction](logs.md#compaction).
 
-DuckDB locks a database file for one process, so only one process at a time can open a namespace.
+### DuckDB Stores in the CLI
+
+The `--store` flag and `XDB_STORE` select a DuckDB store in three ways:
+
+| Target | Store |
+| ------ | ----- |
+| `duckdb://<path>`, such as `duckdb://./analytics`, `duckdb://~/.xdb/analytics`, or `duckdb://:memory:` | A directory, a file, or memory, as in `duckdb.Open` |
+| `<file.duckdb>` | One file |
+| An existing directory with `.duckdb` files and no `.db` files | The directory |
+
+A new or empty directory without the scheme is a SQLite store, so use `duckdb://` in the first command:
+
+```bash
+xdb --store duckdb://./analytics schemas create events --mode log --file events.json
+xdb --store ./analytics append events --json '{"name":"signup"}'
+```
+
+An `xdb` binary built with `CGO_ENABLED=0` returns `UNSUPPORTED` for a DuckDB store.
+
+DuckDB locks a database file for one process. While `xdb watch` or `xdb serve` has a namespace open, every other `xdb` command on that namespace fails. To write during a watch, run `xdb serve` and send the writes to its HTTP API, or use SQLite or Postgres.
 
 ## Conformance and Benchmark Suite (`driver/drivertest`)
 

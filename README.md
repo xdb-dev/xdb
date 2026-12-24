@@ -133,7 +133,15 @@ Install the `xdb` binary:
 go install github.com/xdb-dev/xdb/cmd/xdb@latest
 ```
 
-`xdb` opens the store directly on every command. By default it uses `~/.xdb/data` (one SQLite file per namespace). Pass `--store <dir|file.db|postgres://...>` or set `XDB_STORE` to select another SQLite path or a Postgres server.
+`xdb` opens the store directly on every command. By default it uses `~/.xdb/data` (one SQLite file per namespace). Pass `--store` or set `XDB_STORE` to select another store:
+
+| `--store` | Store |
+| --------- | ----- |
+| `<dir>` or `<file.db>` | SQLite directory or file |
+| `duckdb://<dir\|file.duckdb>` or `<file.duckdb>` | DuckDB directory or file |
+| `postgres://...` | Postgres server or database |
+
+A directory that has `.duckdb` files and no `.db` files opens as a DuckDB store without the scheme. DuckDB stores need an `xdb` binary built with CGO. See [Drivers](docs/concepts/drivers.md#duckdb-stores-in-the-cli).
 
 ```bash
 # Create strict schemas with edges and a KV schema

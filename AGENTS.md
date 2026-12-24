@@ -76,7 +76,7 @@ driver/
   postgres/         # Postgres driver [module] (native pgx/v5 pools and batching)
   duckdb/           # DuckDB driver [module] (duckdb-go/v2, needs CGO)
 cmd/
-  xdb/              # Direct xdb CLI binary [module] (SQLite and Postgres)
+  xdb/              # Direct xdb CLI binary [module] (SQLite, Postgres, and DuckDB with CGO)
 docs/
   concepts/         # Concept docs (one per concept)
   research/         # Research notes: YYYY-MM-DD-name.md

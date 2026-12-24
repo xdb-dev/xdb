@@ -17,7 +17,7 @@ var cmdCompact = command{
 	setup: func(fs *flag.FlagSet) runFunc {
 		uriFlag := fs.String("uri", "", "log schema URI, e.g. events or xdb://billing/events")
 		before := fs.String("before", "", "export only the records with _ts before this RFC 3339 time")
-		dir := fs.String("to-parquet", "", "export records to Parquet files in this directory (needs a driver with Parquet export)")
+		dir := fs.String("to-parquet", "", "export records to Parquet files in this directory (needs a DuckDB store)")
 		dropHot := fs.Bool("drop-hot", false, "delete the exported records (needs --before and --to-parquet)")
 
 		return func(ctx context.Context, a *app, args []string) error {
