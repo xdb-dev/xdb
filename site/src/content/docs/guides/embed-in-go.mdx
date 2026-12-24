@@ -178,7 +178,7 @@ Pass `""` for the default namespace or a namespace name such as `"billing"`. Tou
   foot="SQL backends can implement sqlstore.Dialect instead of raw Driver methods"
 />
 
-To support another relational engine (such as DuckDB, libSQL, or MySQL), implement `sqlstore.Dialect` and construct a driver with `sqlstore.New`. Verify any `xdb.Driver` against the full behavioral contract with `drivertest.Run` (or `drivertest.RunWithOptions` for single-namespace or microsecond-precision backends):
+To support another relational engine (such as libSQL or MySQL), implement `sqlstore.Dialect` and construct a driver with `sqlstore.New`. Verify any `xdb.Driver` against the full behavioral contract with `drivertest.Run` (or `drivertest.RunWithOptions` for single-namespace or microsecond-precision backends):
 
 ```go
 func TestConformance(t *testing.T) {

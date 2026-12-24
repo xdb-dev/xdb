@@ -1,7 +1,7 @@
 ---
 title: Logs
 description: Append-only schemas with a monotonic seq, ingestion time, time partitions, idempotency keys, pruning, and compaction.
-package: github.com/xdb-dev/xdb, github.com/xdb-dev/xdb/driver/sqlstore, github.com/xdb-dev/xdb/driver/postgres
+package: github.com/xdb-dev/xdb, github.com/xdb-dev/xdb/driver/sqlstore, github.com/xdb-dev/xdb/driver/postgres, github.com/xdb-dev/xdb/driver/duckdb
 ---
 
 # Logs
@@ -126,18 +126,18 @@ A key is unique across all partitions, so an append with a key probes one index 
 
 `xdb.Index(cols...)` declares a plain index on a log or a strict schema. A column is a declared field, `seq` or `_ts` on a log, or a dot path into a `JSON` field. For one declared field, use `xdb.Indexed`.
 
-| Declaration | SQLite | Postgres |
-| ----------- | ------ | -------- |
-| `Index("name", "_ts")` | `(name, _ts)` | `(name, _ts)` |
-| `Index("props.utm.source")` | `(json_extract(props, '$.utm.source'))` | `((props#>>'{utm,source}') COLLATE "C")` |
+| Declaration | SQLite | Postgres | DuckDB |
+| ----------- | ------ | -------- | ------ |
+| `Index("name", "_ts")` | `(name, _ts)` | `(name, _ts)` | `(name, _ts)` |
+| `Index("props.utm.source")` | `(json_extract(props, '$.utm.source'))` | `((props#>>'{utm,source}') COLLATE "C")` | None |
 
-The expression of a dot path is the one that a [filter](filters.md) with a string operand compiles to, so `xdb.Eq("props.utm.source", "ad")` uses the index.
+The expression of a dot path is the one that a [filter](filters.md) with a string operand compiles to, so `xdb.Eq("props.utm.source", "ad")` uses the index. DuckDB cannot index a JSON function, so `driver/duckdb` creates no index that contains a dot path. The same filter then scans the column.
 
 ## Time Partitions
 
 `xdb.PartitionBy("_ts", interval)` takes `xdb.Hour`, `xdb.Day`, or `xdb.Month`. The first append of a period creates its table, such as `events_2026_12_23`.
 
-| | SQLite | Postgres |
+| | SQLite and DuckDB | Postgres |
 | - | ------ | -------- |
 | Parent | View `events` over the partitions | Native table `PARTITION BY RANGE (_ts)` |
 | `seq` source | Row of `_xdb_log_seq` | Sequence `events_seq` |
@@ -172,7 +172,7 @@ fmt.Println(res.RollupsUpdated, res.ParquetFiles, res.RowsExported, res.RowsDrop
 
 | Option | Effect |
 | ------ | ------ |
-| `xdb.ToParquet(dir)` | Exports the records to Parquet files. SQLite and Postgres cannot export and return `xdb.ErrUnsupported` |
+| `xdb.ToParquet(dir)` | Exports the records to Parquet files. Only `driver/duckdb` can export; SQLite and Postgres return `xdb.ErrUnsupported` |
 | `xdb.BeforeTime(t)` | Exports only the records with `_ts` before `t`. It does not limit the rollups |
 | `xdb.DropHot` | Removes the exported records from the log. It needs `ToParquet` and `BeforeTime` |
 
@@ -182,7 +182,7 @@ An export to an existing file replaces the records that the log still has and ke
 
 The export and the drop run in one transaction that holds the write lock of the namespace, so appends wait for it. `DropHot` removes exactly the exported records.
 
-An `on_compact` rollup covers only the records in the log. After `DropHot` or `Prune`, the next `Compact` leaves the removed records out of it. xdb queries do not read the Parquet files. Read them with a tool such as DuckDB:
+An `on_compact` rollup covers only the records in the log. After `DropHot` or `Prune`, the next `Compact` leaves the removed records out of it. xdb queries do not read the Parquet files. Read them with DuckDB:
 
 ```sql
 SELECT path, count(*) FROM read_parquet('cold/main/events/*.parquet', union_by_name = true) GROUP BY path;
@@ -233,7 +233,7 @@ xdb compact events
 
 `--stdin` reads one JSON object per record and appends all of them in one transaction.
 
-`xdb compact` also takes `--before`, `--to-parquet`, and `--drop-hot`. The CLI opens SQLite and Postgres stores, which cannot export Parquet files, so `--to-parquet` returns `UNSUPPORTED`.
+`xdb compact` also takes `--before`, `--to-parquet`, and `--drop-hot`. The CLI opens SQLite and Postgres stores, which cannot export Parquet files, so `--to-parquet` returns `UNSUPPORTED`. Use the Go API with `driver/duckdb` for an export.
 
 `xdb batch` appends in the same transaction as other writes. The `uri` of an `append` op is the schema URI of the log, and the result has the URI, `seq`, and `ts` of the record:
 

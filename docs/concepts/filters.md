@@ -95,7 +95,7 @@ page, _ := store.List(ctx, "views",
 - A value compares with an operand of its own JSON type: string, number, or bool. JSON has one number type, so `1` equals `1.0`. A value of another type matches only `ne`.
 - On a KV schema, an attribute whose name is the whole dotted field, such as `ui.theme`, comes first.
 
-SQLite compiles a path to `json_extract(props, '$.utm.source')`, and Postgres compiles it to `props#>>'{utm,source}'` with byte-order collation, or to a cast of that text for a number or bool. An index on the same expression serves the filter.
+SQLite compiles a path to `json_extract(props, '$.utm.source')`, and Postgres compiles it to `props#>>'{utm,source}'` with byte-order collation, or to a cast of that text for a number or bool. DuckDB compiles it to `json_extract_string` and reads a number as `DOUBLE`, so an integer beyond 2^53 compares as the nearest `DOUBLE`. On SQLite and Postgres, an index on the same expression serves the filter.
 
 ## Evaluation and SQL NULL Semantics
 

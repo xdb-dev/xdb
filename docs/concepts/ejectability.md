@@ -50,7 +50,7 @@ CREATE TABLE prefs (
 
 ### 3. Log Tables (`ModeLog`)
 
-A [log](logs.md) named `events` creates a table with the declared fields, `seq` as its key, and `_ts`. With `xdb.PartitionBy`, each period has its own table, such as `events_2026_12_23`. On SQLite, `events` is then a view over these tables. On Postgres, it is a native partitioned table:
+A [log](logs.md) named `events` creates a table with the declared fields, `seq` as its key, and `_ts`. With `xdb.PartitionBy`, each period has its own table, such as `events_2026_12_23`. On SQLite and DuckDB, `events` is then a view over these tables. On Postgres, it is a native partitioned table:
 
 ```sql
 CREATE SEQUENCE events_seq;
@@ -87,15 +87,15 @@ Only the `_xdb_` tables in a namespace database belong to XDB:
 
 - `_xdb_schemas`: stores `(name, revision, def)` JSON definitions.
 - `_xdb_events`: stores `(seq, op, uri, version, data, ts)` rows for [Watch](watch.md) (plus `txid XID8` on Postgres).
-- `_xdb_log_seq` and `_xdb_partitions` (SQLite, after the first log) or `_xdb_logs` (Postgres): store the position and the partitions of each log.
+- `_xdb_log_seq` and `_xdb_partitions` (SQLite and DuckDB, after the first log) or `_xdb_logs` (Postgres): store the position and the partitions of each log.
 
 To eject completely from XDB, close the store and drop those tables:
 
 ```sql
 DROP TABLE _xdb_schemas;
 DROP TABLE _xdb_events;
-DROP TABLE IF EXISTS _xdb_log_seq;    -- SQLite
-DROP TABLE IF EXISTS _xdb_partitions; -- SQLite
+DROP TABLE IF EXISTS _xdb_log_seq;    -- SQLite, DuckDB
+DROP TABLE IF EXISTS _xdb_partitions; -- SQLite, DuckDB
 DROP TABLE IF EXISTS _xdb_logs;       -- Postgres
 ```
 

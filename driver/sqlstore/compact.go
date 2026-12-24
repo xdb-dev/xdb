@@ -35,7 +35,7 @@ func NoParquet(schema xdb.URI) error {
 		xdb.CodeUnsupported,
 		xdb.ErrUnsupported,
 		schema.String(),
-		"the driver cannot export Parquet files",
+		"the driver cannot export Parquet files: use driver/duckdb",
 	)
 }
 

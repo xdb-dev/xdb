@@ -71,7 +71,7 @@ func TestCompactSQLite(t *testing.T) {
 		{"no schema", []string{"compact"}, exitUsage, "INVALID_ARGUMENT", "xdb compact"},
 		{"bad time", []string{"compact", "hits", "--before", "yesterday"}, exitUsage, "INVALID_ARGUMENT", "RFC 3339"},
 		{"drop without parquet", []string{"compact", "hits", "--drop-hot"}, exitError, "INVALID_ARGUMENT", "ToParquet"},
-		{"parquet on sqlite", []string{"compact", "hits", "--to-parquet", "cold"}, exitError, "UNSUPPORTED", "cannot export Parquet files"},
+		{"parquet on sqlite", []string{"compact", "hits", "--to-parquet", "cold"}, exitError, "UNSUPPORTED", "driver/duckdb"},
 		{"missing schema", []string{"compact", "nope"}, exitError, "NOT_FOUND", "nope"},
 	}
 	for _, tc := range cases {

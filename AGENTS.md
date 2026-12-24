@@ -10,7 +10,7 @@ Write the tests before the implementation. Run the failing test. Write the minim
 
 - Prefer table-driven tests.
 - In the root module (`github.com/xdb-dev/xdb`), use the standard `testing` package so `go.mod` keeps zero external dependencies.
-- In sub-modules (`driver/sqlite`, `driver/postgres`, `cmd/xdb`), use `github.com/stretchr/testify` (`require` for fatal assertions, `assert` for non-fatal assertions).
+- In sub-modules (`driver/sqlite`, `driver/postgres`, `driver/duckdb`, `cmd/xdb`), use `github.com/stretchr/testify` (`require` for fatal assertions, `assert` for non-fatal assertions).
 
 ## Build
 
@@ -74,6 +74,7 @@ driver/
   drivertest/       # Shared conformance, concurrency, and benchmark suites for drivers
   sqlite/           # SQLite driver [module] (pure-Go ncruces/go-sqlite3)
   postgres/         # Postgres driver [module] (native pgx/v5 pools and batching)
+  duckdb/           # DuckDB driver [module] (duckdb-go/v2, needs CGO)
 cmd/
   xdb/              # Direct xdb CLI binary [module] (SQLite and Postgres)
 docs/
@@ -83,7 +84,7 @@ site/               # Landing page and docs site; site/README.md has the layout
   src/content/docs/ # Overview, Get started, and user guides
 ```
 
-`[module]` marks a directory with its own `go.mod` (`driver/sqlite`, `driver/postgres`, and `cmd/xdb`). Each sub-module isolates a database driver dependency or the CLI binary so the root `github.com/xdb-dev/xdb` module stays stdlib-only. `make` targets discover sub-modules automatically.
+`[module]` marks a directory with its own `go.mod` (`driver/sqlite`, `driver/postgres`, `driver/duckdb`, and `cmd/xdb`). Each sub-module isolates a database driver dependency or the CLI binary so the root `github.com/xdb-dev/xdb` module stays stdlib-only. `make` targets discover sub-modules automatically.
 
 ## Plans and Research
 

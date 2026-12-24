@@ -1,7 +1,7 @@
 ---
 title: Drivers
-description: The minimal Driver contract, optional capabilities, sqlstore statement cache, and the SQLite and Postgres implementations.
-package: github.com/xdb-dev/xdb, github.com/xdb-dev/xdb/driver/sqlstore, github.com/xdb-dev/xdb/driver/sqlite, github.com/xdb-dev/xdb/driver/postgres, github.com/xdb-dev/xdb/driver/drivertest
+description: The minimal Driver contract, optional capabilities, sqlstore statement cache, and the SQLite, Postgres, and DuckDB implementations.
+package: github.com/xdb-dev/xdb, github.com/xdb-dev/xdb/driver/sqlstore, github.com/xdb-dev/xdb/driver/sqlite, github.com/xdb-dev/xdb/driver/postgres, github.com/xdb-dev/xdb/driver/duckdb, github.com/xdb-dev/xdb/driver/drivertest
 ---
 
 # Drivers
@@ -66,15 +66,15 @@ Backends implement up to nine optional interfaces detected by `Store`:
 | `xdb.LogDriver` | `AppendRecords(ctx, schema, recs)`, `PruneRecords(ctx, schema, opts)` | `Store.Append`, `AppendMany`, and `Prune` return `xdb.ErrUnsupported` |
 | `xdb.CompactDriver` | `CompactLog(ctx, schema, opts)` | `Store.Compact` returns `xdb.ErrUnsupported` |
 
-Both `driver/sqlite` and `driver/postgres` implement `Driver` and all nine optional capabilities, and validate an in-memory schema/layout cache against `_xdb_schemas` so cross-process DDL is observed immediately.
+`driver/sqlite`, `driver/postgres`, and `driver/duckdb` implement `Driver` and all nine optional capabilities, and validate an in-memory schema/layout cache against `_xdb_schemas` so cross-process DDL is observed immediately.
 
 ## Shared SQL Engine (`driver/sqlstore`)
 
-`github.com/xdb-dev/xdb/driver/sqlstore` implements `Driver`, `TxDriver`, `WalkDriver`, `MigrationDriver`, `WatchDriver`, `AggregateDriver`, `LogDriver`, and `CompactDriver` (without Parquet export) over `database/sql` and a compact `sqlstore.Dialect` interface. Adding another relational backend such as DuckDB, libSQL, or MySQL only requires implementing `Dialect` (namespace DB lifecycle, placeholders, value encoding, string, `IN`, JSON path, and time bucket expressions, DDL generation, recursive walk SQL, and watch) and calling `sqlstore.New(dialect)`. The `DDL` of a [log](logs.md) creates one plain table with `seq` as its primary key and `_ts`; `sqlstore` creates, reads, and drops the time partitions itself. A dialect that changes a table as a whole implements `sqlstore.TableAlterer`.
+`github.com/xdb-dev/xdb/driver/sqlstore` implements `Driver`, `TxDriver`, `WalkDriver`, `MigrationDriver`, `WatchDriver`, `AggregateDriver`, `LogDriver`, and `CompactDriver` (without Parquet export) over `database/sql` and a compact `sqlstore.Dialect` interface. Adding another relational backend such as libSQL or MySQL only requires implementing `Dialect` (namespace DB lifecycle, placeholders, value encoding, string, `IN`, JSON path, and time bucket expressions, DDL generation, recursive walk SQL, and watch) and calling `sqlstore.New(dialect)`. The `DDL` of a [log](logs.md) creates one plain table with `seq` as its primary key and `_ts`; `sqlstore` creates, reads, and drops the time partitions itself. A dialect that changes a table as a whole implements `sqlstore.TableAlterer`, as DuckDB does.
 
 ### Analytics
 
-`sqlstore.Analytics` compiles [counts, aggregates, and rollups](analytics.md) from the expression part of a dialect (`sqlstore.Exprs`) over a two-method `sqlstore.Querier`. `sqlstore.Store` runs it over `database/sql`, and the Postgres driver runs it over `pgx`. It also writes the DDL of rollup tables, so `Dialect.DDL` never receives a rollup change. A dialect that cannot upsert on an expression index implements `sqlstore.RollupMerger`. A driver that writes records without `sqlstore.Store`, such as a bulk load, wraps the write in `Store.WithRollups`. A driver that loads the rows of a log append itself passes the load to `Store.AppendRecordsWith`, which still assigns `seq`, creates the partition, and updates the rollups.
+`sqlstore.Analytics` compiles [counts, aggregates, and rollups](analytics.md) from the expression part of a dialect (`sqlstore.Exprs`) over a two-method `sqlstore.Querier`. `sqlstore.Store` runs it over `database/sql`, and the Postgres driver runs it over `pgx`. It also writes the DDL of rollup tables, so `Dialect.DDL` never receives a rollup change. A dialect that cannot upsert on an expression index implements `sqlstore.RollupMerger`, as DuckDB does. A driver that writes records without `sqlstore.Store`, such as a bulk load, wraps the write in `Store.WithRollups`. A driver that loads the rows of a log append itself passes the load to `Store.AppendRecordsWith`, which still assigns `seq`, creates the partition, and updates the rollups. `driver/duckdb` does so for 100 or more records on a log without an idempotency key.
 
 ### Keyset Cursors
 
@@ -131,6 +131,23 @@ Key execution details of the Postgres driver:
 - Single-round-trip `pgx.Batch` pipelining: each write transaction sends one `pgx.Batch` containing the mutation and `_xdb_events` insert (linked with a data-modifying CTE `WITH w AS (...), e AS (INSERT INTO _xdb_events ...)` so unmatched conditional writes emit no event), optional `EventTTL` pruning, and `SELECT pg_notify('xdb_changes', '')`. `ListRecords` batches the page query and `COUNT(*)` into one round trip, and `Expand` / `IncludeRecords` batch target record hydration. Schema migrations execute through a low-level `pgconn.Batch` of unnamed statements so later statements can reference tables created earlier in the same batch without polluting the prepared statement cache.
 - Append in two batches: the first batch locks the row of the log in `_xdb_logs`, looks up the idempotency keys, and checks the partition. The second batch inserts the records. A missing partition is attached with `ATTACH PARTITION`, which does not block readers.
 - Microsecond timestamp alignment: truncates `Time` values to microseconds (`TIMESTAMPTZ` precision) on write so round-trip reads match written records in both typed columns and JSONB fields.
+
+## DuckDB Driver (`driver/duckdb`)
+
+`github.com/xdb-dev/xdb/driver/duckdb` pairs `sqlstore.Store` with `github.com/duckdb/duckdb-go/v2`, which needs CGO:
+
+```go
+// Directory mode: one <ns>.duckdb file per namespace (main.duckdb for default).
+drv, _ := duckdb.Open("./analytics", duckdb.EventTTL(24*time.Hour))
+
+// Single-database mode: default namespace only.
+fileDrv, _ := duckdb.Open("./events.duckdb")
+memDrv, _ := duckdb.Open(":memory:")
+```
+
+It is the only driver that exports Parquet files in a log [compaction](logs.md#compaction).
+
+DuckDB locks a database file for one process, so only one process at a time can open a namespace.
 
 ## Conformance and Benchmark Suite (`driver/drivertest`)
 

@@ -266,7 +266,7 @@ func TestLogCompact(t *testing.T) {
 
 	_, err := store.Compact(t.Context(), hitsURI, xdb.ToParquet(t.TempDir()))
 	require.ErrorIs(t, err, xdb.ErrUnsupported)
-	assert.ErrorContains(t, err, "cannot export Parquet files")
+	assert.ErrorContains(t, err, "driver/duckdb")
 }
 
 // TestLogPruneKeepsBuckets checks that a prune at the start of a bucket leaves

@@ -204,7 +204,7 @@ Output defaults to a table on a terminal and JSON on a pipe. Pass `-o json`, `-o
 
 ## Repository Layout
 
-The repository splits into four Go modules so domain code stays dependency-free and applications import only the database driver they use:
+The repository splits into five Go modules so domain code stays dependency-free and applications import only the database driver they use:
 
 | Module / Package                         | Role                                                                                   |
 | ---------------------------------------- | -------------------------------------------------------------------------------------- |
@@ -213,4 +213,5 @@ The repository splits into four Go modules so domain code stays dependency-free 
 | `github.com/xdb-dev/xdb/driver/drivertest` | Shared conformance, concurrency, and benchmark suites inside the core module         |
 | `github.com/xdb-dev/xdb/driver/sqlite`   | Separate Go module: pure-Go SQLite driver (`ncruces/go-sqlite3`)                       |
 | `github.com/xdb-dev/xdb/driver/postgres` | Separate Go module: Postgres driver (`jackc/pgx/v5`)                                   |
+| `github.com/xdb-dev/xdb/driver/duckdb`   | Separate Go module: DuckDB driver (`duckdb/duckdb-go`, needs CGO)                      |
 | `github.com/xdb-dev/xdb/cmd/xdb`         | Separate Go module: direct `xdb` CLI binary                                            |

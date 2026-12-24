@@ -98,7 +98,7 @@ On SQL backends (`MigrationDriver`), `plan.SQL()` contains the complete sequence
 
 - Dry runs: `store.Apply(ctx, plan, xdb.DryRun)` executes the planned DDL inside a real database transaction and rolls it back, catching data-dependent errors (such as duplicate rows blocking a new unique index) before production changes commit.
 - Statement cache invalidation: committing a migration invalidates the namespace database's prepared statement cache in `sqlstore` and resets pooled `pgxpool` connections on Postgres so subsequent queries never use stale column metadata.
-- Partitions: on SQLite, a plan names each partition table of a [log](logs.md). `Apply` returns `xdb.ErrConflict` when an append or a prune changed the partitions after the plan. Plan again.
+- Partitions: on SQLite and DuckDB, a plan names each partition table of a [log](logs.md). `Apply` returns `xdb.ErrConflict` when an append or a prune changed the partitions after the plan. Plan again.
 
 ## CLI Workflow and SQL Export
 
